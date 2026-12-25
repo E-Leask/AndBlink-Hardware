@@ -1,0 +1,37 @@
+# KiCad & EDA temporary / backup files
+*.bak
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*-backups/
+fp-info-cache
+*.lck
+*.dsn
+*.ses
+*_autosave-*
+
+# Build outputs (Firmware / CMake / PlatformIO / Zephyr / ESP-IDF)
+build/
+.pio/
+sdkconfig.old
+managed_components/
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.d
+
+# Python / analysis scripts
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
