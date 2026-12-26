@@ -45,10 +45,13 @@ All `ImuPoseSource` implementations on Android **MUST** normalize incoming vendo
 
 ## 3. Android `ImuPoseSource` & VITURE Pro 2 Acquisition
 
-### 3.1 `VitureImuPoseSource` (`VID 0x35CA`)
-- **Hardware Interface:** USB 2.0 HID interface on VITURE Pro 2 (`VID 0x35CA`, PID matching VITURE Pro / Pro 2 Gen2 series), accessed on Android via `android.hardware.usb.host` and the official **VITURE XR Glasses Android SDK** (`libglasses`, `arm64-v8a`).
-- **IMU Sampling Rate:** Enable VITURE IMU callback at **240 Hz – 1000 Hz** (e.g., 250 Hz or 500 Hz for negligible CPU usage and ≤ 2–4 ms timestamp granularity).
-- **Preferred Mode:** Configure VITURE SDK for **6-DoF/6-axis orientation (or drift-stabilized 3DoF quaternion)** with magnetometer jitter filtering where configurable; expose Android-side recentering regardless of internal SDK mode.
+### 3.1 `VitureImuPoseSource` (`VID 0x35CA`, Protocol V2 — Direct USB HID)
+- **Hardware Interface:** USB 2.0 HID interface (Interface 0, Interrupt OUT `EP 0x01`, Interrupt IN `EP 0x81`) on VITURE Pro 2 (`VID 0x35CA`, `PID 0x1301`), accessed directly on Android via `android.hardware.usb.host` (`UsbDeviceConnection.claimInterface(iface, true)`) with **zero closed-source binary SDK dependency**:
+  - **Frame layout (little-endian, ≤ 64 B):** `u16 preamble (0x0010)`, `u16 msgId`, `u16 payloadLen`, `u16 checksum (byte-sum of payload)`, `payload`.
+  - **Enable Fused Pose Stream (`240 Hz`):** Send `msgId = 0x0301` (`IMU_CTRL`), payload `[0x01 (POSE), 0x03 (240 Hz)]` (note: send `POSE` only, not `POSE | RAW`).
+  - **Disable on Stop:** Send `msgId = 0x0301`, payload `[0x00 (OFF), 0x00]`.
+  - **Incoming Pose Event (`msgId = 0x7308`, 24 B payload):** `u32 reserved`, `u32 tick`, `4× float32 [w, x, y, z]` in Y-up world coordinates.
+- **Iteration 0 Phone IMU Fallback (`PhoneSensorImuSource`):** When VITURE Pro 2 USB HID is not attached (e.g., testing in Local Preview), `AndBlink` optionally reads Android's `Sensor.TYPE_GAME_ROTATION_VECTOR` through the exact same `ImuPoseRingBuffer` and `BlinkSync3DoFController`.
 
 ### 3.2 `VitureImuRingBuffer` Data Contract
 Each incoming VITURE IMU callback appends a lightweight record into a fixed-size circular buffer (e.g., **256 entries** → ~500 ms history @ 500 Hz):

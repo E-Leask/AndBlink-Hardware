@@ -60,7 +60,8 @@ flowchart LR
 
 ## Phased Bring-Up Roadmap
 
-1. **Phase 0 (Current — Spec & IC Selection):** Lock simplified Blink-Only Pod IC proposals, ADRs, VITURE IMU + blink correlation specs, and wire protocol.
+0. **Iteration 0 (Software-Only Prototype — Implemented in `AndBlink`):** Zero custom hardware! Emulate the singular blink trigger with a keyboard press (**`Ctrl+Alt+Space`** / **`Ctrl+Alt+B`**, or bare **`Space`** in Offset-Lock mode, plus an on-screen button) while reading the **VITURE Pro 2's built-in 3DoF IMU** over USB HID (`VID 0x35CA`, Protocol V2 `0x0301` / `0x7308`) — with a **Phone IMU (`TYPE_GAME_ROTATION_VECTOR`)** fallback for Local Preview testing. Validates the entire closest-integer-pixel 3DoF snap experience before ordering any PCBs or cameras!
+1. **Phase 0 (Spec & IC Selection):** Lock simplified Blink-Only Pod IC proposals, ADRs, VITURE IMU + blink correlation specs, and wire protocol.
 2. **Phase 1 (Rev A — Bench & Clip-On Prototype):** Build **Module A (Monocular Blink Pod)** using a single off-the-shelf dev board (**Seeed XIAO ESP32S3 Sense** + IR-cut removed lens + 940 nm eye-safe LED) connected over **BLE 5.x** while VITURE Pro 2 plugs straight into the phone's USB-C port (supplying DP video + onboard 3DoF IMU!). Validate closed-eye update latency, IEC 62471 NIR safety, and blink-synchronous 3DoF snapping in `AndBlink`.
 3. **Phase 2 (Rev B — Custom Blink Pod PCB + Inline USB-C Splitter):** Design a featherweight clip-on Blink Pod PCB and bring up **Module B (Inline USB-C DP Alt Mode + USB 2.0 Splitter)** so VITURE Pro 2 + Blink Pod share one phone USB-C cable with zero battery on the glasses.
 4. **Phase 3 (Rev C — Ultra-Low-Power Wireless Option):** Optionally migrate Module A compute to **Himax WiseEye2 (HX6538) + HM0360** (+ nRF52840) for multi-day wireless battery life.

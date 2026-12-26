@@ -10,6 +10,7 @@
 
 ## 1. Functional Goals
 
+0. **Iteration 0 (Software-Only Emulated Blink in `AndBlink`):** Before Module A hardware is built, a keyboard press (**`Ctrl+Alt+Space`** / **`Ctrl+Alt+B`**, bare **`Space`** in Offset-Lock mode, or the phone dashboard **"Emulate Blink (Snap)"** button) injects a synthetic `BLINK_OCCLUDED` event directly into `BlinkSync3DoFController` at `t_host_us` — exercising the exact same VITURE Pro 2 3DoF IMU lookup and closest-integer-pixel snap path that Module A will later trigger automatically.
 1. **Observe one eye continuously (monocular)** at ≥ 60 FPS (target **60–120 FPS**) using a miniature NIR camera ([ADR-001](../docs/decisions/ADR-001-eye-sensing-modality.md)) under IEC 62471 Exempt Group illumination ([ADR-005](../docs/decisions/ADR-005-nir-eye-safety.md)).
 2. **Detect singular blink occlusion as early as reliably possible** — emitting an immediate **`BLINK_OCCLUDED`** event (carrying its synchronized monotonic timestamp `t_event_us`) the moment the eyelid fully covers the pupil, rather than waiting for the blink to finish. Android correlates `t_event_us` with the VITURE Pro 2's built-in 3DoF IMU ring buffer ([`IMU_3DOF_SPEC.md`](IMU_3DOF_SPEC.md)).
 3. **Complete the screen reposition before the eyelid reopens:** A natural human blink lasts ~150–300 ms, with full visual occlusion lasting ~60–150 ms. On-device detection + transport + Android OpenGL ES redraw + VITURE Pro 2 120 Hz scanout must finish well within that closed window (`≤ 35 ms` USB, `≤ 50 ms` BLE).
