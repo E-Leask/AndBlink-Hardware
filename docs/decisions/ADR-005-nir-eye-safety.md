@@ -12,9 +12,9 @@ Viewing the eye at close range (10–25 mm from the cornea) inside dark/shaded d
 
 Every hardware revision that illuminates the eye **must** be engineered to remain strictly within **IEC 62471 Exempt Group** limits under **both normal operation and single-fault firmware failure** (e.g., MCU hang with GPIO stuck high):
 
-1. **Wavelength Choice:**
-   - Prefer **940 nm incoherent LEDs** (e.g., ams OSRAM SFH 4059, wide beam angle ≥ 100° to maximize apparent source size and avoid hot spots) over lasers/VCSELs (which trigger stricter IEC 60825-1 Class 1 rules).
-   - **850 nm LEDs** are permitted for Rev A prototyping if sensor QE requires it, subject to the same strict hardware irradiance ceiling.
+1. **Wavelength & Package Choice:**
+   - Prefer **940 nm wide-angle incoherent LEDs** (e.g., [**ams OSRAM SFH 4043**](https://ams-osram.com/products/leds/ir-leds/osram-chip-led-sfh-4043), 0402 CHIPLED, 140° flat-top beam angle — maximizes apparent source size and avoids retinal hot spots) over lasers/VCSELs (which trigger IEC 60825-1 Class 1 rules) or narrow-lens LEDs (such as 20° lensed 1206 emitters).
+   - **850 nm wide-angle LEDs** (e.g., [**ams OSRAM SFH 4053**](https://ams-osram.com/products/leds/ir-leds/osram-chip-led-sfh-4053), 0402 CHIPLED, 140° beam angle) are permitted for Rev A prototyping if sensor QE requires it, subject to the same strict hardware irradiance ceiling.
 2. **Design Irradiance Ceiling (With ≥ 4× Safety Margin):**
    - IEC 62471 / ICNIRP chronic (> 1000 s) limits: Corneal `E_IR ≤ 10 mW/cm²`, worst-case retinal thermal guidance `≤ 4 mW/cm²`.
    - **AndBlink-Hardware Design Target:** Maintain time-averaged corneal irradiance at minimum wearing distance (10 mm) strictly **≤ 1.0 mW/cm²** (≥ 4× below retinal thermal limit, ≥ 10× below corneal limit), and peak worst-case continuous-fault irradiance **≤ 2.5 mW/cm²**.
