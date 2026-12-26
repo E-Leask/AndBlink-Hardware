@@ -6,14 +6,14 @@
 
 ## Context
 
-The core requirement of AndBlink-Hardware is to *"view the eye, observe blinks, and report blinks to the phone"* while mounted on display glasses (initially VITURE Pro 2). Display glasses shift slightly on the wearer's nose bridge during normal use, are worn under changing indoor and outdoor lighting, and must distinguish intentional blink gestures (e.g., double-blink, long blink) from squints, eyebrow raises, or frame slip.
+The core requirement of AndBlink-Hardware is to *"view the eye, observe singular blinks, and trigger an immediate screen-offset update to the closest integer pixel based on 3DoF head movement during the blink"* while mounted on display glasses (initially VITURE Pro 2). Display glasses shift slightly on the wearer's nose bridge during normal use, are worn under changing indoor and outdoor lighting, and must reliably detect **exact eyelid occlusion onset** (not false-trigger on squints, eyebrow raises, or frame slip, which would visibly snap the display while the eye is open).
 
 ## Decision
 
-Adopt a **miniature Near-Infrared (NIR) CMOS image sensor** as the primary eye-sensing modality:
+Adopt a **monocular miniature Near-Infrared (NIR) CMOS image sensor** optimized for **singular blink occlusion detection**:
+- **Channel Count (Confirmed Baseline):** **Monocular (single eye)** — cuts weight, flex wiring, optical alignment, and compute in half. Because natural blinks are bilateral and the core goal is singular-blink screen updates (not left/right wink gestures), one eye is sufficient. *(Binocular wink & multi-blink gesture concepts remain archived in initial commit `813f60d` for optional future reference.)*
 - **Rev A (Bench & Clip-On Prototype):** **GC0308 / OV2640 (IR-cut removed)** or **Himax HM01B0** paired with an 850/940 nm LED + IR-pass filter.
-- **Rev B (Target Production):** **Himax HM0360** (640×480 monochrome BSI, ~14 mW @ 60 FPS, 940 nm responsive, compact CSP/module) — or **OmniVision OV7251** (640×480 global shutter, 100–120 FPS) if higher blink-velocity resolution is prioritized on a MIPI-capable MCU.
-- **Channel Count:** Start **monocular (single eye)** in Rev A to halve weight, wiring, and compute, while defining the wire protocol to natively support **binocular (`LEFT`, `RIGHT`, `BOTH`)** expansion in Rev B/C.
+- **Rev B (Target Production):** **Himax HM0360** (640×480 monochrome BSI, ~14 mW @ 60 FPS, 940 nm responsive, compact CSP/module) — or **OmniVision OV7251** (640×480 global shutter, 100–120 FPS) if even faster blink-onset capture (8.3 ms frame period) is needed to maximize closed-eye rendering margin.
 
 ## Alternatives Considered
 

@@ -10,12 +10,11 @@
 
 | Requirement | Priority | Target / Constraint |
 |---|---|---|
-| **View eye & detect blinks** | Core | Direct optical observation of ≥1 eye; < 25 ms blink-onset reporting latency; robust to glasses slip and outdoor/indoor lighting |
-| **Report blinks to phone** | Core | Deterministic event stream + optional continuous eyelid aperture (`0–1000`) |
-| **3DoF head tracking (IMU)** | Secondary Goal | 6-axis fused quaternion @ 100–250 Hz (BLE) / 250–1000 Hz (USB); low yaw drift; hardware-synced timestamps with blink events |
+| **Monocular eye viewing & singular blink onset** | Core | Direct NIR observation of **1 eye**; ultra-low-latency `BLINK_OCCLUDED` trigger (< 20 ms USB / < 35 ms BLE) so the screen snaps **while the eyelid is closed**; high precision to avoid false open-eye snaps |
+| **3DoF head tracking → closest integer-pixel snap** | Core | Continuous on-device 6-axis 3DoF orientation; atomic pose snapshot bundled into each `BLINK_OCCLUDED` packet (plus optional continuous 100–500 Hz stream) so Android updates `(offsetX, offsetY)` to the closest integer pixel during the blink |
 | **Single USB-C splitter with VITURE Pro 2** | Nice-to-have (High Value) | Pass through 2/4-lane DP Alt Mode (1080p@120Hz / 3840×1080) + split USB 2.0 (`D+/D-`) so VITURE audio/IMU (`VID 0x35CA`) and AndBlink Pod share one phone USB-C port; optional PD charge-through |
-| **Bluetooth (BLE) connectivity** | Nice-to-have (Viability Check) | Viable standalone wireless link for prototyping & glasses/adapter independence |
-| **Weight & Thermal at Glasses** | Physical | Sensor Pod mounted on temple/rim ≤ 10 g; surface temp rise < 5 °C; IEC 62471 Exempt Group NIR eye safety |
+| **Bluetooth (BLE) connectivity** | Nice-to-have (Viability Check) | Viable standalone wireless link for prototyping & glasses/adapter independence; Blink-Triggered Pose Mode keeps BLE traffic minimal |
+| **Weight & Thermal at Glasses** | Physical | Monocular Sensor Pod mounted on one temple ≤ 8 g; surface temp rise < 5 °C; IEC 62471 Exempt Group NIR eye safety |
 
 ---
 
@@ -67,13 +66,13 @@ The MCU must capture eye frames (or proximity samples), execute real-time blink 
 
 | Metric | Wired USB 2.0 (via Inline Splitter) | Bluetooth Low Energy (BLE 5.0/5.3, 2M PHY) |
 |---|---|---|
-| **Blink Event Latency** | **1–2 ms** (USB HID / Bulk @ 1 kHz polling) | **7.5–15 ms** (at 7.5 ms CI on Android; 15 ms typical) |
-| **3DoF IMU Rate & Latency** | **250–1000 Hz**, **1–2 ms** latency (ideal for head-locked rendering) | **100–200 Hz** (batched 1–2 samples/notification, DLE 244 B), **8–18 ms** latency (good for smooth head-pan/offset & recentering) |
-| **Power / Battery on Glasses** | **Zero battery!** Bus-powered from phone VBUS (~0.1–0.5 W) | Requires onboard LiPo (~100–250 mAh, +4–7 g) + charging circuit; 1.5–2 hrs on ESP32-S3, 8–20+ hrs on HX6538+nRF |
-| **VITURE Pro 2 Compatibility** | Requires custom DP Alt Mode + USB 2.0 splitter PCB (higher Rev B risk) | **100% immediate compatibility** with VITURE Pro 2, VITURE charging adapters, and any other glasses |
+| **Blink-Occluded + 3DoF Snap Latency** | **1–2 ms transport** (~19–41 ms total occlusion-to-OLED @ 120 Hz) | **7.5–15 ms transport** (~30–54 ms total occlusion-to-OLED @ 120 Hz — still fits inside ~60–150 ms closed-eye window!) |
+| **3DoF IMU Traffic (Blink-Triggered Mode)** | Atomic pose inside `EVT_BLINK` (~0.3 pkt/s) + optional 250–1000 Hz continuous | Atomic pose inside `EVT_BLINK` (~0.3 pkt/s, ultra-low radio power!) + optional 100–200 Hz continuous |
+| **Power / Battery on Glasses** | **Zero battery!** Bus-powered from phone VBUS (~0.1–0.4 W) | Requires onboard LiPo (~100–200 mAh, +4–6 g); ~2–2.5 hrs on ESP32-S3, **25–35 hrs** on HX6538+nRF in Blink-Triggered Mode |
+| **VITURE Pro 2 Compatibility** | Requires custom DP Alt Mode + USB 2.0 splitter PCB (Phase 2) | **100% immediate compatibility** with VITURE Pro 2, VITURE charging adapters, and any other glasses |
 | **Android Permissions** | `android.hardware.usb.host` (USB permission prompt once per VID/PID) | `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` (standard Android BLE GATT) |
 
-**Verdict:** **BLE is completely viable** for blink reporting and 100–200 Hz 3DoF head tracking, and is the fastest path to real-world testing on VITURE Pro 2. However, **USB 2.0 via the inline splitter** delivers superior 3DoF latency and eliminates batteries/charging on the glasses. Using a **dual-transport MCU** (`ESP32-S3` in Rev A; `HX6538 + nRF52840` in Rev B/C) with a **single unified binary protocol** gives us both without rewriting firmware or Android code.
+**Verdict:** **BLE is completely viable** — and even better suited to **Blink-Synchronous 3DoF** than continuous head-tracking, because sending an atomic `EVT_BLINK` + 3DoF quaternion only when a blink occurs slashes BLE radio overhead while still landing inside the natural blink occlusion window! **USB 2.0 via the inline splitter** remains the ideal daily-use wired target for the tightest closed-eye timing margin (~1–2 ms transport) and zero battery on the glasses. Using a **dual-transport MCU** (`ESP32-S3` in Rev A; `HX6538 + nRF52840` in Rev C) with one unified binary protocol supports both seamlessly.
 
 ---
 
@@ -152,6 +151,6 @@ To make component decisions actionable across development phases, we propose thr
 ---
 
 ## 7. Open Questions Before PCB Capture
-1. **Monocular vs. Binocular Sensing:** Start **monocular (1 eye)** to cut weight, wiring, and power in half, or reserve a second camera/proximity connector for binocular wink discrimination (left-wink vs. right-wink vs. natural bilateral blink)? *(Current default: Monocular for Rev A, dual-channel protocol support built into [`specs/WIRE_PROTOCOL_SPEC.md`](../specs/WIRE_PROTOCOL_SPEC.md) from day one.)*
+1. **Left vs. Right Eye Temple Mount:** Monocular sensing is confirmed as the baseline — should the Rev A mechanical clip target the **right temple** (opposite or same side as VITURE Pro 2's magnetic cable) or be symmetric/reversible (handled in firmware via `eye_id` and `q_mount`)? *(Recommended: reversible clip + firmware `q_mount` flip.)*
 2. **PD Charge-Through on Module B:** Should the inline USB-C splitter include a 3rd USB-C **PD Charge-In port** (45–65 W passthrough to phone, replacing the VITURE charging adapter), or stay a minimal 2-port inline dongle? *(Recommended: Include PD Charge-In since TPS65988 already handles dual-port PD natively.)*
 3. **Glasses Attachment Mechanics:** Clip-on to VITURE Pro 2 temple/nose-bridge vs. magnetic mount near the inner lens shroud?

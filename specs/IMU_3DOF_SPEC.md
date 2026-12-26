@@ -1,23 +1,23 @@
-# 3DoF Head-Tracking IMU Specification
+# 3DoF Head-Tracking IMU Specification (Blink-Synchronous Integer-Pixel Snap)
 
-**Version:** 0.1 (Draft)  
-**Scope:** Coordinate frame conventions, orientation quaternion & raw IMU data contracts, sampling rates, drift/recenter behavior, timestamp synchronization, and VITURE Pro 2 coexistence for **AndBlink-Hardware**.  
-**Companion Protocol:** [`specs/WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md)
+**Version:** 0.2 (Draft — Refined for Blink-Synchronous Closest-Integer-Pixel Updates)  
+**Scope:** Coordinate frame conventions, atomic 3DoF quaternion snapshotting at blink occlusion, closest-integer-pixel mapping to `AndBlink`, drift/recenter behavior, and VITURE Pro 2 coexistence.  
+**Companion Specifications:** [`specs/BLINK_DETECTION_SPEC.md`](BLINK_DETECTION_SPEC.md), [`specs/WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md)
 
 ---
 
 ## 1. Functional Goals
 
-1. Deliver low-latency, low-drift **3DoF head orientation** (pitch, yaw, roll as a unit quaternion) from the Sensor Pod to the `AndBlink` Android app.
-2. Share an exact **hardware microsecond clock (`timestamp_us`)** with blink events so head motion and eye blinks are temporally aligned.
-3. Operate identically across **USB 2.0 (wired splitter)** and **BLE 5.x (wireless)** and across **any display glasses** (VITURE Pro 2 and beyond).
-4. Remain **immune to magnetic distortion** from glasses temple speakers, magnetic pogo cables, and indoor wiring by defaulting to 6-axis **Game Rotation Vector** fusion.
+1. Continuously maintain an accurate, low-drift **6-axis 3DoF head orientation** on the Sensor Pod (`LSM6DSV16X` on-chip SFLP at 240–480 Hz).
+2. **Primary Mode — Blink-Synchronous Integer-Pixel Snap:** At the exact microsecond a singular blink occludes the eye (`t_occluded_us`), snapshot the latest 3DoF quaternion `q(t_occluded)` and embed it atomically inside `EVT_BLINK` (`BLINK_OCCLUDED`) so `AndBlink` snaps the virtual desktop to the **closest integer pixel `(round(offsetX), round(offsetY))`** before the eyelid reopens.
+3. **Optional Secondary Mode — Continuous 3DoF Stream:** Also support continuous quaternion streaming (`STR_IMU_QUAT` @ 50–1000 Hz) for testing, smooth-follow experiments, or diagnostics.
+4. Remain **immune to magnetic distortion** from glasses temple speakers, VITURE's magnetic pogo connector, and indoor wiring by defaulting to 6-axis **Game Rotation Vector** fusion.
 
 ---
 
 ## 2. Canonical Coordinate System (Glasses / OpenGL Frame)
 
-All orientation quaternions and calibrated raw vectors reported over the wire **MUST** be transformed by firmware into the canonical **Right-Handed Glasses Frame** (matching Android OpenGL ES / `OffsetGLRenderer` screen coordinates):
+All orientation quaternions and calibrated raw vectors reported over the wire **MUST** be transformed by firmware into the canonical **Right-Handed Glasses Frame** (matching Android OpenGL ES / `OffsetGLRenderer` coordinates):
 
 ```
                 +Y (Up — top of wearer's head)
@@ -31,41 +31,37 @@ All orientation quaternions and calibrated raw vectors reported over the wire **
 ```
 
 ### 2.1 Right-Hand Rotation Sign Convention
-| Axis | Positive Rotation (Right-Hand Rule) | Physical Head Motion | Screen Shift Effect (World-Locked Virtual Desktop) |
+| Axis | Positive Rotation (Right-Hand Rule) | Physical Head Motion | Screen Snap Effect (World-Anchored Desktop) |
 |---|---|---|---|
-| **+X (Pitch)** | Looking **UP** (chin rises) | Head pitches upward | Virtual desktop shifts **DOWN (`+offsetY` px)** on glasses |
-| **+Y (Yaw)** | Looking **LEFT** (turning head counter-clockwise from above) | Head yaws left | Virtual desktop shifts **RIGHT (`+offsetX` px)** on glasses |
-| **+Z (Roll)** | Tilting head **LEFT** (left ear toward left shoulder) | Head rolls counter-clockwise | Virtual desktop rotates **CLOCKWISE** (optional roll support) |
+| **+X (Pitch)** | Looking **UP** (chin rises) | Head pitches upward | Virtual desktop snaps **DOWN (`+offsetY` px)** |
+| **+Y (Yaw)** | Looking **LEFT** (CCW from above) | Head yaws left | Virtual desktop snaps **RIGHT (`+offsetX` px)** |
+| **+Z (Roll)** | Tilting head **LEFT** (left ear down) | Head rolls CCW | Roll ignored in 2D integer-pixel snap mode (reserved for optional 3D quad mode) |
 
 ### 2.2 PCB-to-Glasses Mounting Transform
-Because the Sensor Pod PCB may be mounted on either the **left** or **right** temple at an arbitrary angle, firmware stores a mounting quaternion `q_mount` (defaulting to the mechanical CAD alignment and refinable via `CMD_CALIBRATE_IMU`):
+Because the monocular Sensor Pod may clip onto either the **left** or **right** temple at a non-zero mounting angle, firmware stores a mounting quaternion `q_mount` in NVM (configured by factory CAD default and refinable via `CMD_CALIBRATE_IMU`):
 
 $$q_{\text{glasses}} = q_{\text{sensor}} \otimes q_{\text{mount}}$$
-
-The Android app **never** needs to know how the PCB is rotated inside the glasses pod.
 
 ---
 
 ## 3. Orientation & Raw Data Formats
 
-### 3.1 Primary Output: 6-Axis Unit Quaternion (`STR_IMU_QUAT`)
-- **Mathematical form:** Hamilton unit quaternion $q = (w, x, y, z)$ representing the rotation from the **Reference World Frame** (gravity-aligned `+Y` up, yaw zeroed at startup or last `CMD_RECENTER_3DOF`) to the **Glasses Frame**.
-- **Hemisphere Canonicalization:** Firmware MUST enforce $w \ge 0$ (if $w < 0$, negate $(w, x, y, z)$) before quantization so quaternion interpolation and jitter checks have no sign-flip discontinuities.
+### 3.1 Unit Quaternion Representation (`Q1.15`, 8 Bytes)
+Used identically inside **both** atomic `EVT_BLINK` (`0x10`) pose snapshots and optional continuous `STR_IMU_QUAT` (`0x20`) packets:
+- **Mathematical form:** Hamilton unit quaternion $q = (w, x, y, z)$ from the **Reference Frame** (gravity-aligned `+Y` up, yaw/pitch zeroed at startup or last `CMD_RECENTER_3DOF`) to the **Glasses Frame**.
+- **Hemisphere Canonicalization:** Firmware MUST enforce $w \ge 0$ before quantization.
 - **Wire Quantization (`Q1.15` signed 16-bit integer):**
-  - Each component $(w, x, y, z)$ is encoded as `int16_t` in `[-32767, +32767]`:
-    $$q_{\text{int16}} = \text{round}(\text{clamp}(q_f, -1.0, +1.0) \times 32767)$$
-  - Decoding on Android:
-    $$q_f = \frac{q_{\text{int16}}}{32767.0}, \quad q_{\text{norm}} = \frac{q_f}{\|q_f\|}$$
-  - **Precision:** `1 / 32767 ≈ 0.0000305` → angular resolution `≈ 0.0035°` (far below 1 pixel on a 1080p ~46° FOV display, which is `~0.02°/px`!), while halving packet size from 16 bytes to **8 bytes per sample**.
-- **Optional Angular Velocity Attachment:** To enable Android-side motion prediction (compensating 1-frame ~8–16 ms GPU/BLE pipeline latency), firmware may optionally append `gx, gy, gz` (`int16_t`, scale `0.0625 dps/LSB`, range `±2048 dps`).
+  $$q_{\text{int16}} = \text{round}(\text{clamp}(q_f, -1.0, +1.0) \times 32767)$$
+  $$q_f = \frac{q_{\text{int16}}}{32767.0}, \quad q_{\text{norm}} = \frac{q_f}{\|q_f\|}$$
+- **Angular Resolution:** `≈ 0.0035°` — over 5× finer than a single VITURE Pro 2 pixel (`~0.021°/px`), guaranteeing exact integer-pixel rounding with zero quantization error.
 
-### 3.2 Optional Output: Raw 6-Axis IMU (`STR_IMU_RAW`)
-Used for factory calibration, sensor-fusion tuning, or host-side VQF/EKF experimentation:
+### 3.2 Optional Raw 6-Axis IMU (`STR_IMU_RAW`, `0x21`)
+Used for calibration, logging, or host-side fusion experiments:
 
 | Field | Type | Full-Scale Range | Scale Factor (LSB) |
 |---|---|---|---|
-| `accel_x, y, z` | `int16_t[3]` | `±4 g` (configurable `±2/±4/±8/±16 g`) | `0.122 mg/LSB` (`4 / 32768 g`) |
-| `gyro_x, y, z` | `int16_t[3]` | `±2000 dps` (configurable `±500/±1000/±2000 dps`) | `61.035 mdps/LSB` (`2000 / 32768 dps`) |
+| `accel_x, y, z` | `int16_t[3]` | `±4 g` | `0.122 mg/LSB` |
+| `gyro_x, y, z` | `int16_t[3]` | `±2000 dps` | `61.035 mdps/LSB` |
 | `temp_c_x100` | `int16_t` | `-40.00 °C .. +85.00 °C` | `0.01 °C/LSB` |
 
 ### 3.3 IMU Quality & Status Flags (`uint8_t imu_flags`)
@@ -73,75 +69,65 @@ Used for factory calibration, sensor-fusion tuning, or host-side VQF/EKF experim
 |---|---|---|
 | 0 | `0x01` | `STATIONARY` — Head is detected still (ZUPT active) |
 | 1 | `0x02` | `BIAS_CONVERGED` — Gyroscope zero-rate bias calibration has converged |
-| 2 | `0x04` | `RECENTER_EPOCH` — Toggles each time `CMD_RECENTER_3DOF` executes (lets host flush interpolation buffers cleanly) |
-| 3 | `0x08` | `MAG_FUSED` — `0` = 6-axis Game Rotation Vector (default); `1` = 9-axis magnetometer-assisted |
-| 4 | `0x10` | `SATURATED` — Accel or gyro hit full-scale rail during this sample |
-| 5 | `0x20` | `GYRO_APPENDED` — `STR_IMU_QUAT` payload includes `(gx, gy, gz)` for host prediction |
+| 2 | `0x04` | `RECENTER_EPOCH` — Toggles each time `CMD_RECENTER_3DOF` executes |
+| 3 | `0x08` | `MAG_FUSED` — `0` = 6-axis Game Rotation Vector (default); `1` = 9-axis |
+| 4 | `0x10` | `SATURATED` — Accel or gyro clipped full-scale rail |
+| 5 | `0x20` | `GYRO_APPENDED` — `STR_IMU_QUAT` payload includes `(gx, gy, gz)` |
 | 6–7 | `0xC0` | Reserved (`0`) |
 
 ---
 
-## 4. Sampling Rates, Batching & Latency Budgets
+## 4. Blink-Synchronous Closest-Integer-Pixel Mapping (`AndBlink`)
 
-| Transport | Default IMU ODR | Configurable ODRs | Samples per Packet | Packet Rate | Target Transport Latency |
-|---|---|---|---|---|---|
-| **USB 2.0 (Wired Splitter)** | **250 Hz** | `100, 250, 500, 1000 Hz` | `1` (at ≤ 250 Hz) or `2–4` (at 500–1000 Hz) | 100–250 pkt/s | **≤ 2 ms** |
-| **BLE 5.x (2M PHY, 7.5–15 ms CI)** | **100 Hz** | `50, 100, 200 Hz` | `1–2` (packed in single 244 B GATT Notify) | 50–100 pkt/s | **≤ 15 ms** |
+When `AndBlink` receives `EVT_BLINK` (`event_type = BLINK_OCCLUDED`) containing `q_out = (qw, qx, qy, qz)`:
 
-### 4.1 Sensor-Specific Configuration (`LSM6DSV16X`)
-- Internal Accel & Gyro ODR: `480 Hz` (or `960 Hz`), Full Scale: `±4 g` / `±2000 dps`.
-- **SFLP (Sensor Fusion Low Power):** Enabled (`SFLP_GAME_EN = 1`) at `240 Hz` or `480 Hz` into Smart FIFO (tag `0x13` Game Rotation Vector + tag `0x16` Gyro Bias).
-- MCU reconstructs scalar $w = \sqrt{\max(0, 1 - x^2 - y^2 - z^2)}$ from the 3 half-precision float components, applies `q_mount` and `q_recenter`, quantizes to `Q1.15`, and stamps with hardware timer `t_us` captured on the IMU `INT1/INT2` data-ready edge!
+1. **Extract Head Yaw & Pitch (in degrees) from `q_out`** (intrinsic Y-X-Z Euler decomposition so yaw and pitch remain well-behaved across normal viewing angles):
+   $$\text{yaw\_rad} = \operatorname{atan2}(2(w y + x z),\; 1 - 2(x^2 + y^2))$$
+   $$\text{pitch\_rad} = \operatorname{asin}(\operatorname{clamp}(2(w x - y z), -1, 1))$$
+2. **Convert Angular Movement to Display Pixels:**
+   - **VITURE Pro 2 Geometry:** `1920 × 1080` native panel over ~46° diagonal FOV (~40.1° H × ~22.6° V) → default gain **$K_x = K_y = 47.9\;\text{px/deg}$** (user-configurable per glasses model or via FOV slider in `AndBlink`).
+   - Optionally use tangent projection for large angles: $\Delta x_{\text{float}} = f_{\text{px}} \cdot \tan(\text{yaw\_rad})$, where $f_{\text{px}} = \frac{1920 / 2}{\tan(20.05^\circ)} \approx 2630\;\text{px}$ (linear at small angles, geometrically accurate across wide virtual canvases).
+3. **Snap to Closest Integer Pixel:**
+   $$\text{offsetX}_{\text{new}} = \operatorname{round}(\text{baseOffsetX} + \Delta x_{\text{float}})$$
+   $$\text{offsetY}_{\text{new}} = \operatorname{round}(\text{baseOffsetY} + \Delta y_{\text{float}})$$
+   - Clamp to `OffsetStore` bounds (`±1.25 × virtualW`, `±1.25 × virtualH`).
+   - **Deadband Check:** If `|offsetX_new - currentOffsetX| < deadbandPx` and `|offsetY_new - currentOffsetY| < deadbandPx` (default `deadbandPx = 1`, configurable `1..4 px`), skip the redraw.
+   - **Atomic 1-Frame Render:** Commit integer `(offsetX_new, offsetY_new)` to `OffsetStore` → `OffsetGLRenderer` draws **one crisp 1:1 native-pixel frame** (zero bilinear sub-pixel blur!) while the eyelid is closed.
+
+### 4.1 Why Integer-Pixel Snapping Matters for `AndBlink`
+- Micro-OLED text on 1080p birdbath glasses looks dramatically sharper at exact integer `(offsetX, offsetY)` shifts (`scale = 1.0`) because every virtual desktop pixel lands 1:1 on a physical OLED subpixel triad with zero OpenGL linear interpolation blur.
+- Updating strictly on `BLINK_OCCLUDED` keeps `InputCoordinateMapper` and `OffsetGLRenderer` completely still between blinks, eliminating cursor/click drift while pointing and keeping Android GPU usage near 0% idle.
 
 ---
 
-## 5. Calibration, Drift Management & Recentering
+## 5. Operating Modes & Transport Rates
 
-### 5.1 Gyro Bias & Drift Targets
-- **Initial Startup Calibration:** On boot, if stationary for `1.5 s`, sample gyro bias and store RAM offset; otherwise load last NVM temperature-binned bias (`bias(T)`).
-- **Continuous Runtime ZUPT / SFLP Bias Tracking:** Whenever angular rate norm `< 0.8 dps` and accel variance `< 0.015 g` for `≥ 1.0 s`, update running gyro bias smoothly (and enable LSM6DSV16X internal SFLP bias estimation).
-- **Drift Target (6-Axis, No Magnetometer):**
+| IMU Reporting Mode (`imu_odr_hz` in `CMD_SET_CONFIG`) | Internal IMU Fusion Rate | Wire Packets Sent | Best Use Case |
+|---|---|---|---|
+| **Blink-Triggered Pose Only (`0xFFFF`, Default)** | 240–480 Hz (`LSM6DSV16X` SFLP) | **Only embedded inside `EVT_BLINK`** (~12–20 pkt/min) + 1 Hz health | **Primary AndBlink mode** — lowest power, minimal BLE radio traffic, zero continuous jitter |
+| **Continuous BLE (`50 / 100 / 200 Hz`)** | 240–480 Hz | Batched `STR_IMU_QUAT` (1–2 samples/pkt) + `EVT_BLINK` | Diagnostics, smooth-follow comparison, calibration UI |
+| **Continuous USB (`100 / 250 / 500 / 1000 Hz`)** | 480–960 Hz | `STR_IMU_QUAT` (1–4 samples/pkt) + `EVT_BLINK` | Wired low-latency continuous 3DoF experiments |
+| **Off (`0`)** | Powered down | None (blink detection only) | Static offset mode without 3DoF |
+
+---
+
+## 6. Calibration, Drift Management & Recentering
+
+### 6.1 Gyro Bias & Drift Targets
+- **Startup Calibration:** On boot, if stationary for `1.5 s`, sample gyro bias; otherwise load NVM temperature-binned bias `bias(T)`.
+- **Continuous ZUPT + SFLP Bias Tracking:** Whenever angular rate `< 0.8 dps` and accel variance `< 0.015 g` for `≥ 1.0 s`, smoothly update running gyro bias (and enable `LSM6DSV16X` SFLP internal gyro-bias estimation).
+- **Drift Targets (6-Axis, No Magnetometer):**
   - Pitch & Roll static error: **≤ 0.5°** (gravity-referenced — zero long-term drift).
-  - Yaw drift after 60 s thermal warm-up: **≤ 1.5° / minute** (target **≤ 0.5° / minute** with `LSM6DSV16X` / `ICM-45686` + ZUPT).
+  - Yaw drift after 60 s thermal warm-up: **≤ 1.5° / min** (target **≤ 0.5° / min**).
+  - *Note:* In Blink-Synchronous mode, tiny slow yaw drift between blinks can be trivially reset at any time via `CMD_RECENTER_3DOF` (phone floating pad `0,0`, keyboard `Ctrl+Alt+0`, or optional drift-bleed anchor).
 
-### 5.2 Zero-Latency Recentering (`CMD_RECENTER_3DOF`)
-When the user triggers **Recenter** (hotkey `Ctrl+Alt+0`, phone pad `0,0`, or configured triple-blink):
-- Firmware captures the current yaw-only (or full pitch+yaw) reference quaternion $q_{\text{ref}}$ and emits all subsequent orientations relative to it:
-  $$q_{\text{out}} = q_{\text{ref}}^{-1} \otimes q_{\text{glasses}}$$
-  *(Default recenter mode: **Yaw + Pitch recenter while preserving gravity-level Roll** so the virtual horizon never tilts awkwardly if the user recenters with a slight head tilt!)*
-- Toggles `RECENTER_EPOCH` bit (`0x04`) in `imu_flags` on the very next packet.
+### 6.2 Recentering (`CMD_RECENTER_3DOF`)
+- Captures current yaw+pitch reference $q_{\text{ref}}$ (preserving gravity-level roll by default) so subsequent `q_out = conj(q_ref) * q_glasses` resets to `(1, 0, 0, 0)` at the wearer's current comfortable head pose.
+- Toggles `RECENTER_EPOCH` (`0x04`) in `imu_flags`.
 
 ---
 
-## 6. Timestamp Synchronization
+## 7. Timestamp Synchronization & VITURE Pro 2 Coexistence
 
-- Both `EVT_BLINK` and `STR_IMU_QUAT` carry `uint32_t timestamp_us` from the **same 1 MHz hardware monotonic timer** on the Sensor Pod MCU (wraps every `4294.967 s` ≈ `71.58 min`; Android unwraps to 64-bit monotonic nanoseconds).
-- On connect (and every 60 s thereafter), Android sends `CMD_TIME_SYNC` (`t_host_tx_us`), Pod immediately replies `RSP_TIME_SYNC` (`t_host_tx_us`, `t_pod_rx_us`, `t_pod_tx_us`), and Android records `t_host_rx_us` to compute NTP-style clock offset and RTT (`< 1 ms` error on USB, `< 5 ms` on BLE).
-
----
-
-## 7. Mapping 3DoF to `AndBlink` (`OffsetGLRenderer`)
-
-For reference integration with `AndBlink`'s existing `InputCoordinateMapper` and `OffsetStore`:
-- **VITURE Pro 2 Optical Geometry:** `1920 × 1080` native panel over ~46° diagonal FOV (~40.1° horizontal × ~22.6° vertical FOV) → **`~47.9 px / deg`** (configurable per glasses model in Android).
-- **Direct 2D Pixel-Offset Head Tracking (Zero-Warp Phase 1):**
-  - Extract relative `yaw_deg` and `pitch_deg` from `q_out`:
-    $$\Delta \text{offsetX} = +\text{yaw\_deg} \times K_{\text{px/deg}}, \quad \Delta \text{offsetY} = +\text{pitch\_deg} \times K_{\text{px/deg}}$$
-  - Supports three Android viewing modes:
-    1. **Body-Locked (Off):** Static `OffsetStore` offsets (current `AndBlink` behavior).
-    2. **Smooth-Follow (Anti-Jolt):** Low-pass damped head follow with configurable deadzone so small micro-movements stay rock-steady while big head turns smoothly bring edges into view.
-    3. **3DoF Pinned (World-Locked):** Full 1:1 head-locked panning (plus optional 3D perspective quad projection in `OffsetGLRenderer` using the full quaternion $q_{\text{out}}$ including roll!).
-
----
-
-## 8. Coexistence with VITURE Pro 2 Built-In IMU (`VID 0x35CA`)
-
-| Capability | AndBlink Pod IMU (`LSM6DSV16X`) | VITURE Pro 2 Native IMU (`0x35CA`) |
-|---|---|---|
-| Works over BLE (wireless)? | **Yes** | No (USB-C wired only) |
-| Works on other glasses brands? | **Yes** | No (VITURE SDK only) |
-| Hardware-synced with blink `t_us`? | **Yes** | No (separate USB clock domain) |
-| Zero extra weight on glasses? | +0.5 g (already on Pod PCB) | Built-in |
-| Preserved through Module B Splitter? | Yes (USB Hub Port 2) | **Yes (USB Hub Port 1 — untouched)** |
-
-**Policy:** `AndBlink` defaults to **AndBlink Pod IMU** whenever the Sensor Pod is connected, with an optional developer setting to switch to **VITURE Native IMU** when tethered over USB.
+- **Unified Clock:** Both `EVT_BLINK` (`t_event_us`) and IMU samples share the same 1 MHz hardware monotonic timer on the Pod MCU (`CMD_TIME_SYNC` computes host clock offset to `< 1 ms` USB / `< 5 ms` BLE).
+- **VITURE Pro 2 Native IMU (`VID 0x35CA`):** Preserved completely untouched on Port 1 of the Module B USB 2.0 hub. `AndBlink` defaults to the Pod's `LSM6DSV16X` (works over BLE, works on any glasses, atomically snapshotted at `t_occluded_us`), with an optional setting to read VITURE's native IMU when tethered over USB.

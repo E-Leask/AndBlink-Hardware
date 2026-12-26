@@ -1,118 +1,112 @@
-# Blink Detection Specification
+# Blink Detection Specification (Monocular Singular-Blink Update)
 
-**Version:** 0.1 (Draft)  
-**Scope:** On-device eye viewing, eyelid aperture estimation, blink event classification, calibration, and Android reporting contract for **AndBlink-Hardware**.  
-**Companion Protocol:** [`specs/WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md)
+**Version:** 0.2 (Draft — Refined for Monocular Blink-Synchronous 3DoF Screen Updates)  
+**Scope:** On-device monocular eye viewing, eyelid aperture estimation, immediate singular-blink occlusion detection (`BLINK_OCCLUDED` / `BLINK_OPEN`), false-snap prevention, and calibration for **AndBlink-Hardware**.  
+**Companion Specifications:** [`specs/IMU_3DOF_SPEC.md`](IMU_3DOF_SPEC.md), [`specs/WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md)
+
+> **Design History Note:** An earlier draft describing multi-blink gestures (`DOUBLE_BLINK`, `TRIPLE_BLINK`, `LONG_BLINK`) and binocular left/right winks is preserved in git commit [`813f60d`](https://github.com/E-Leask/AndBlink-Hardware/commit/813f60df9a050399136fcc71006f4d512d953fd2) for potential future extensions. This baseline specification focuses on the core **AndBlink** mechanism: detecting **singular natural blinks** on **one eye** fast enough to snap the virtual display to the closest integer pixel **while the eyelid is closed**.
 
 ---
 
 ## 1. Functional Goals
 
-1. **Observe the eye(s) continuously** at ≥ 60 FPS (target 60–120 FPS) using a miniature NIR camera ([ADR-001](../docs/decisions/ADR-001-eye-sensing-modality.md)) under IEC 62471 Exempt Group illumination ([ADR-005](../docs/decisions/ADR-005-nir-eye-safety.md)).
-2. **Estimate normalized eyelid aperture** (`0` = fully closed, `1000` = baseline fully open) on every captured frame.
-3. **Classify discrete blink events** on-device with low latency and high false-positive immunity, distinguishing natural involuntary blinks from intentional control gestures (double-blink, triple-blink, long blink, and optional left/right winks).
-4. **Report structured blink events** (and optional continuous aperture) to the `AndBlink` Android app with microsecond timestamps synchronized to the 3DoF IMU clock.
-5. **Preserve privacy:** Raw eye imagery stays strictly on the Sensor Pod MCU during normal operation; low-resolution alignment frames are transmitted only when the user explicitly enters **Alignment / Calibration Mode**.
+1. **Observe one eye continuously (monocular)** at ≥ 60 FPS (target **60–120 FPS**) using a miniature NIR camera ([ADR-001](../docs/decisions/ADR-001-eye-sensing-modality.md)) under IEC 62471 Exempt Group illumination ([ADR-005](../docs/decisions/ADR-005-nir-eye-safety.md)).
+2. **Detect singular blink occlusion as early as reliably possible** — emitting an immediate **`BLINK_OCCLUDED`** event (bundled with the synchronized 3DoF IMU quaternion snapshot) the moment the eyelid fully covers the pupil, rather than waiting for the blink to finish.
+3. **Complete the screen reposition before the eyelid reopens:** A natural human blink lasts ~150–300 ms, with full visual occlusion lasting ~60–150 ms. On-device detection + transport + Android OpenGL ES redraw + VITURE Pro 2 120 Hz scanout must finish well within that closed window (`≤ 35 ms` USB, `≤ 50 ms` BLE).
+4. **Prevent false open-eye snaps:** Because moving the screen while the eye is *open* is immediately noticeable and jarring, the detector prioritizes **very high occlusion precision** (rejecting squints, downward gaze, and glasses slip) even if that costs 1 extra confirmation frame (~8–16 ms).
+5. **Preserve privacy:** Raw eye imagery stays strictly on the Sensor Pod MCU during normal operation; downsampled alignment thumbnails are sent only when explicitly enabled in **Alignment / Calibration Mode**.
 
 ---
 
 ## 2. Eyelid Aperture Metric (`aperture_permille`)
 
-Every processed eye frame produces a normalized scalar per monitored eye (`LEFT`, `RIGHT`):
+Every captured eye frame produces a normalized monocular scalar:
 
 | Field | Type | Range | Semantics |
 |---|---|---|---|
-| `aperture_permille` | `uint16_t` | `0..1000` | `0` = fully closed eyelid; `1000` = wearer's calibrated natural open eye. Values slightly above baseline (wide-eyed) clamp to `1000` (or `1200` in raw debug telemetry). |
+| `aperture_permille` | `uint16_t` | `0..1000` | `0` = fully closed eyelid (pupil completely occluded); `1000` = wearer's calibrated natural open eye. |
 | `confidence` | `uint8_t` | `0..255` | Estimator confidence (`0` = tracking lost / glasses off; `≥ 160` = reliable tracking). |
-| `eye_id` | `uint8_t` | `0, 1, 2` | `0 = LEFT`, `1 = RIGHT`, `2 = BINOCULAR_COMBINED`. |
+| `eye_id` | `uint8_t` | `0` or `1` | Monocular mounting side configured in NVM: `0 = LEFT`, `1 = RIGHT`. |
 
 ### 2.1 Recommended On-Device Estimation Pipeline
-Designed to run comfortably within `< 8 ms` per frame on an **ESP32-S3** (cropped `96×96` or `128×128` 8-bit grayscale ROI) or `< 2 ms` on **Himax HX6538 (Ethos-U55 NPU)**:
-1. **ROI Capture & Exposure Check:** Grab monochrome NIR ROI frame; reject saturated/dark frames (`mean_luma < 15` or `> 245`) as low confidence.
-2. **Aperture Estimator (Pluggable Backend):**
-   - *Rev A (Lightweight Classical / Tiny-CNN):* Compact quantized INT8 MobileNet/Micro-CNN (~15–40 KB weights) regressing `[aperture, eye_center_x, eye_center_y, confidence]`, OR fallback classical iris/pupil dark-pixel-area + vertical projection ratio for zero-ML bring-up.
-3. **Temporal Conditioning:**
-   - Apply a minimal-lag 3-sample median spike filter (rejects 1-frame glint/motion artifacts without adding > 1 frame delay) followed by mild exponential smoothing only for display telemetry (the state machine uses the unfiltered/median-filtered aperture for minimum onset lag).
+Designed to run within **≤ 6 ms** per frame on **ESP32-S3** (`96×96` or `128×128` 8-bit NIR ROI) or **≤ 2 ms** on **Himax HX6538 (Ethos-U55 NPU)**:
+1. **ROI Capture & Exposure Check:** Grab monochrome NIR ROI; flag blown-out or dark frames (`mean_luma < 15` or `> 245`) as low confidence.
+2. **Aperture & Occlusion Classifier:**
+   - Quantized INT8 Micro-CNN (~15–40 KB) regressing `[aperture_permille, pupil_visible_prob, confidence]`, OR a lightweight classical dark-pupil/eyelid-edge estimator for Rev A bench bring-up.
+   - Using both `aperture_permille` **and** closing velocity (`d(aperture)/dt < -V_min_close`) cleanly separates fast involuntary blinks from slow squints or looking downward!
+3. **Zero-Lag Spike Guard:** Confirm occlusion across `N_confirm` consecutive frames (`default = 1` at 60 FPS or `2` at 120 FPS → `8–17 ms`) so single-frame glints never trigger a false open-eye screen snap.
 
 ---
 
-## 3. Blink Detection State Machine
+## 3. Singular-Blink State Machine
 
-To avoid chattering around a single threshold, the detector uses a **dual-threshold Schmitt-trigger hysteresis state machine** with configurable thresholds:
+Uses a **Schmitt-trigger hysteresis state machine** with fast occlusion confirmation and a post-blink refractory lockout:
 
-- **Default Close Threshold (`T_close`):** `300` (30% open)
-- **Default Open Threshold (`T_open`):** `600` (60% open)
-- **Minimum Valid Closure (`D_min_blink`):** `45 ms` (rejects sub-frame noise; human physiological blinks last ~100–350 ms)
-- **Natural/Single Blink Max (`D_max_single`):** `400 ms`
-- **Long Blink Threshold (`D_long_blink`):** `450 ms` (configurable `350–1200 ms`)
-- **Glasses-Off / Rest Timeout (`D_closed_timeout`):** `3000 ms`
-- **Multi-Blink Window (`W_multi_blink`):** `420 ms` max inter-blink open interval (between end of blink *N* and start of blink *N+1*)
+- **Occlusion Threshold (`T_close`):** `220` (default `22%` open — tighter than a generic blink counter so the pupil is genuinely occluded before snapping the screen!)
+- **Reopen Threshold (`T_open`):** `600` (default `60%` open)
+- **Confirmation Frames (`N_confirm`):** `1` @ 60 FPS / `2` @ 120 FPS (consecutive frames ≤ `T_close`)
+- **Refractory Lockout (`D_refractory_ms`):** `180 ms` after `BLINK_OPEN` (prevents double-snapping during fluttery blinks)
+- **Rest / Glasses-Off Timeout (`D_closed_timeout_ms`):** `1500 ms` (if eyes remain shut > 1.5 s, emit `EYE_CLOSED_TIMEOUT` and suppress further updates until cleanly reopened)
 
 ```mermaid
 stateDiagram-v2
     [*] --> TRACKING_LOST
     TRACKING_LOST --> OPEN : confidence >= 160 & aperture >= T_open
-    TRACKING_LOST --> CLOSED : confidence >= 160 & aperture <= T_close
+    TRACKING_LOST --> RESTING : confidence >= 160 & aperture <= T_close
 
     OPEN --> CLOSING : aperture < T_open
-    CLOSING --> OPEN : aperture >= T_open (squint / abort)
-    CLOSING --> CLOSED : aperture <= T_close [emit BLINK_START]
+    CLOSING --> OPEN : aperture >= T_open (squint / gaze down — NO SNAP)
+    CLOSING --> OCCLUDED : aperture <= T_close for N_confirm frames\n[IMMEDIATE: snapshot IMU q + emit BLINK_OCCLUDED]
 
-    CLOSED --> LONG_HOLD : closed_dur >= D_long_blink [emit LONG_BLINK_START]
-    CLOSED --> OPENING : aperture > T_close
-    OPENING --> CLOSED : aperture <= T_close
-    OPENING --> OPEN : aperture >= T_open & closed_dur >= D_min_blink [classify SINGLE / MULTI]
+    OCCLUDED --> OPENING : aperture > T_close
+    OCCLUDED --> RESTING : closed_dur >= D_closed_timeout_ms\n[emit EYE_CLOSED_TIMEOUT]
 
-    LONG_HOLD --> RESTING : closed_dur >= D_closed_timeout [emit EYE_CLOSED_TIMEOUT]
-    LONG_HOLD --> OPEN : aperture >= T_open [emit LONG_BLINK_END]
-    RESTING --> OPEN : aperture >= T_open [resume normal]
+    OPENING --> OCCLUDED : aperture <= T_close
+    OPENING --> OPEN : aperture >= T_open\n[emit BLINK_OPEN + dur_ms, start refractory timer]
+
+    RESTING --> OPEN : aperture >= T_open\n[emit BLINK_OPEN, resume tracking]
 
     OPEN --> TRACKING_LOST : confidence < 100 for > 250 ms
-    CLOSED --> TRACKING_LOST : confidence < 100 for > 250 ms
-    LONG_HOLD --> TRACKING_LOST : confidence < 100 for > 250 ms
+    OCCLUDED --> TRACKING_LOST : confidence < 100 for > 250 ms
+    RESTING --> TRACKING_LOST : confidence < 100 for > 250 ms
 ```
 
 ---
 
-## 4. Blink Event Taxonomy
+## 4. Event Taxonomy (Singular-Blink Baseline)
 
-Every emitted `EVT_BLINK` packet ([`WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md#41-evt_blink-0x10)) carries an `event_type` enum, onset timestamp (`t_onset_us`), duration (`duration_ms`), minimum aperture reached (`min_aperture`), peak closing velocity, and confidence:
+Every `EVT_BLINK` packet ([`WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md#41-evt_blink-0x10)) embeds both the blink event metadata **and** the **3DoF IMU quaternion snapshot (`qw, qx, qy, qz`)** captured at `t_event_us`:
 
-| Enum ID | Event Name | Trigger Condition | Primary Use in `AndBlink` |
+| Enum ID | Event Name | When Emitted | Action in `AndBlink` Android App |
 |---|---|---|---|
-| `0x01` | `BLINK_START` | Eye crosses `T_close` downward (emitted immediately if `emit_raw_edges` flag enabled) | Ultra-low-latency telemetry, research logging |
-| `0x02` | `SINGLE_BLINK` | Valid closure `45–400 ms` followed by `W_multi_blink` expiry without a 2nd blink (or emitted immediately when multi-blink deferral is disabled) | Blink-rate / ocular fatigue monitoring (never bound to destructive UI actions by default!) |
-| `0x03` | `DOUBLE_BLINK` | Two valid blinks (`45–400 ms` each) with open gap `60–420 ms` | **Default intentional trigger** (e.g., toggle "Blink/Hide" desktop off-screen `#000000` transparent) |
-| `0x04` | `TRIPLE_BLINK` | Three valid blinks within consecutive `60–420 ms` gaps | Secondary intentional trigger (e.g., **Recenter 3DoF** or reset offset to `0,0`) |
-| `0x05` | `LONG_BLINK_START` | Eye remains below `T_close` continuously for `≥ D_long_blink` (default `450 ms`) | Momentary "peek through glasses" / hold-to-hide |
-| `0x06` | `LONG_BLINK_END` | Eye reopens (`≥ T_open`) after `LONG_BLINK_START` (reports total `duration_ms`) | Release momentary action or commit long-blink toggle |
-| `0x07` | `WINK_LEFT` | *(Binocular mode only)* Left eye closed `180–1200 ms` while right eye maintains `aperture ≥ 700` | Cycle preset left / previous slot |
-| `0x08` | `WINK_RIGHT` | *(Binocular mode only)* Right eye closed `180–1200 ms` while left eye maintains `aperture ≥ 700` | Cycle preset right / next slot |
-| `0x09` | `EYE_CLOSED_TIMEOUT` | Eye remains closed `≥ 3000 ms` | User resting eyes or glasses placed face-down; suppresses gestures until reopened |
-| `0x0A` | `TRACKING_LOST` | Estimator confidence `< 100` for `> 250 ms` | Notify Android HUD; pause blink triggers |
-| `0x0B` | `TRACKING_RECOVERED` | Estimator confidence `≥ 160` for `> 150 ms` | Restore normal operation |
+| `0x01` | `BLINK_OCCLUDED` | **Immediately** upon `N_confirm` frames `≤ T_close` (with `confidence ≥ 160` and outside refractory window) | **PRIMARY TRIGGER:** Compute 3DoF target offset from embedded `q_snapshot`, round to **closest integer pixel** `(round(offsetX), round(offsetY))`, update `OffsetStore`, and redraw 1 frame while the eyelid is closed |
+| `0x02` | `BLINK_OPEN` | When eye reopens `≥ T_open` after `BLINK_OCCLUDED` (carries total `duration_ms` and `min_aperture`) | Telemetry & margin verification (`render_done_us < t_open_us`); confirms blink was a normal singular blink (e.g., `60–500 ms`) |
+| `0x09` | `EYE_CLOSED_TIMEOUT` | Eye remains continuously occluded `≥ D_closed_timeout_ms` (default `1500 ms`) | Wearer is resting eyes or glasses are off; pause updates until `BLINK_OPEN` |
+| `0x0A` | `TRACKING_LOST` | Estimator confidence `< 100` for `> 250 ms` | Show subtle warning on phone dashboard; keep display locked at current integer offset |
+| `0x0B` | `TRACKING_RECOVERED` | Estimator confidence `≥ 160` for `> 150 ms` | Resume normal blink-synchronous 3DoF updates |
 
-### 4.1 Multi-Blink Timing & False-Positive Guardrails
-- **Natural blinks happen ~12–20 times per minute** (~every 3–5 seconds). Therefore, `SINGLE_BLINK` must **not** trigger UI actions by default.
-- **`DOUBLE_BLINK` and `LONG_BLINK` trade-off:**
-  - `DOUBLE_BLINK` requires two crisp closures separated by `60–420 ms`, with an optional **post-gesture cooldown** (`default 600 ms`) to prevent bouncing.
-  - Because `DOUBLE_BLINK` is detected at the completion of the 2nd blink, it adds zero wait time if triple-blink is disabled (or adds `W_multi_blink` only when `TRIPLE_BLINK` is explicitly enabled).
-  - **IMU Motion Gating (Optional):** Because the IMU shares the MCU clock, firmware can optionally flag or dampen false triggers during extreme head-impact shocks (e.g., adjusting/removing glasses, `|accel| > 2.5 g`).
+*(Enum IDs `0x03..0x08` remain reserved for optional future multi-blink/gesture extensions previously drafted in commit `813f60d`.)*
+
+### 4.1 Guardrails Against Visible "Open-Eye" Snaps
+Because snapping the screen while the eye is open is far worse than missing one occasional blink (the next natural blink arrives ~3–5 seconds later anyway!):
+1. **Precision > Recall bias:** Tune `T_close` conservatively (`~200–250` permille) so downward gaze or squinting never crosses `T_close`.
+2. **Closing-Velocity Gate (Optional):** Reject slow eyelid drift (`|vel| < V_min_close`) unless aperture reaches near-zero (`≤ 100`), preventing drowsy drooping lids from firing prematurely.
+3. **IMU Shock Gate:** If `|accel| > 2.5 g` (user physically bumping or adjusting the glasses), set `IMU_SHOCK_DURING_BLINK` in `blink_flags` and suppress the snap on Android so bumping the glasses never shifts the screen erratically.
+4. **Minimum Pixel Delta Deadband (on Android):** Even when `BLINK_OCCLUDED` fires, Android only triggers a GL redraw if the rounded integer offset actually changed (`|newX - curX| ≥ 1 px` or `|newY - curY| ≥ 1 px`, or user-configured deadband e.g. `≥ 2 px`).
 
 ---
 
 ## 5. Calibration & Glasses-Slip Adaptation
 
 ### 5.1 Guided User Calibration (`CMD_CALIBRATE_BLINK`)
-A 5-second routine triggered from the `AndBlink` phone dashboard (and persisted in Sensor Pod NVM):
-1. **Step 1 (2.0 s) — Natural Open Gaze:** Look straight ahead at the glasses display; records open-eye baseline `A_open_raw` (90th percentile).
-2. **Step 2 (1.5 s) — Firm Closure:** Close eye(s) comfortably for ~1 s; records closed-eye floor `A_closed_raw` (10th percentile).
-3. **Step 3 (1.5 s) — 2 Natural Blinks:** Verifies dynamic range `A_open_raw - A_closed_raw ≥ SNR_min` and computes wearer-specific `T_close` and `T_open`.
+A 5-second setup flow triggered from the `AndBlink` phone dashboard (persisted in Sensor Pod NVM):
+1. **Step 1 (2.0 s) — Natural Open Gaze:** Look at all four corners of the glasses display (top/bottom/left/right) so downward gaze aperture is measured — ensures `T_close` sits **safely below** the lowest open-eye gaze aperture!
+2. **Step 2 (1.5 s) — Closed Eye:** Close eyes naturally for ~1 s; records closed floor `A_closed_raw`.
+3. **Step 3 (1.5 s) — 2 Natural Blinks:** Verifies SNR (`A_open_min_gaze - A_closed_raw ≥ SNR_min`) and locks wearer-specific `T_close` and `T_open`.
 
 ### 5.2 Online Drift & Slip Compensation
-- Glasses inevitably slip 1–3 mm down the nose over a session.
-- While in `OPEN` state with high confidence (`≥ 180`), a slow asymmetric leaky tracker (time constant `τ ≈ 15 s`) gently tracks the 90th-percentile open aperture so gradual lighting or slip shifts never starve the blink detector.
-- If the eye shifts near the edge of the sensor ROI, the estimator flags `ALIGN_WARNING` in `EVT_HEALTH_STATUS` so the Android app can prompt a quick adjustment.
+- While in `OPEN` state with high confidence (`≥ 180`), a slow leaky baseline tracker (`τ ≈ 15 s`) adapts to gradual lighting changes and 1–3 mm nose-bridge slip.
+- If the eye approaches the ROI boundary, firmware asserts `ALIGN_WARNING` in `EVT_HEALTH_STATUS`.
 
 ---
 
@@ -121,10 +115,9 @@ A 5-second routine triggered from the `AndBlink` phone dashboard (and persisted 
 | Metric | Rev A (Proto) Target | Rev B (Production) Target | Measurement Method |
 |---|---|---|---|
 | **Sensor Capture Rate** | ≥ 60 FPS | 60–120 FPS | MCU frame-timestamp delta histogram |
-| **On-Device Processing Latency** | ≤ 15 ms | ≤ 8 ms | Frame exposure end → `EVT_BLINK` queued |
-| **End-to-End Reporting Latency (USB)** | ≤ 20 ms | ≤ 12 ms | Exposure end → Android callback |
-| **End-to-End Reporting Latency (BLE)** | ≤ 35 ms | ≤ 25 ms | Exposure end → Android GATT callback |
-| **Natural Blink Recall (TPR)** | ≥ 95% | ≥ 98.5% | Ground-truth labeled 60 FPS eye recordings across ≥ 5 lighting conditions |
-| **Intentional Double-Blink Precision** | ≥ 95% | ≥ 99% | Guided gesture test + 2-hour passive reading test |
-| **Unintended Gesture False Triggers** | < 1.0 / hour | < 0.2 / hour | Passive reading/video session wearing VITURE Pro 2 |
-| **Continuous Aperture Stream Rate** | Optional 30 Hz | Optional 30 / 60 Hz | Configurable via `CMD_SET_CONFIG` (default OFF to save bandwidth) |
+| **Occlusion-to-Packet Latency (Pod)** | ≤ 18 ms | ≤ 10 ms | True eyelid occlusion → `EVT_BLINK` queued |
+| **Occlusion-to-OLED Latency (USB, 120 Hz)** | ≤ 40 ms | ≤ 28 ms | High-speed external camera or photodiode vs. eye video |
+| **Occlusion-to-OLED Latency (BLE, 120 Hz)** | ≤ 55 ms | ≤ 42 ms | Verified against `t_open_us` (target ≥ 95% of snaps finish before reopen) |
+| **Open-Eye False-Snap Rate (Precision)** | **< 0.5 / hour** | **< 0.1 / hour** | 2-hour active reading/coding/looking-down test on VITURE Pro 2 |
+| **Natural Singular Blink Recall (TPR)** | ≥ 90% | ≥ 96% | Ground-truth labeled 60–120 FPS eye recordings (remember: precision beats recall!) |
+| **Continuous Aperture Stream Rate** | Optional 30 Hz | Optional 30 / 60 Hz | Debug/calibration only (default OFF) |

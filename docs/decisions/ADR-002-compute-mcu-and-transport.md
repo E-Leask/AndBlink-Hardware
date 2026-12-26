@@ -12,9 +12,9 @@ The Sensor Pod must run real-time eye-blink detection (< 15 ms per frame), sampl
 
 ## Decision
 
-1. **Support BOTH USB 2.0 and BLE 5.x via one unified binary wire protocol** (defined in [`specs/WIRE_PROTOCOL_SPEC.md`](../../specs/WIRE_PROTOCOL_SPEC.md)).
-   - **BLE 5.x is viable** for blink events (7.5–15 ms latency) and 100–200 Hz 3DoF quaternion streaming (using BLE 5.0 2M PHY + DLE up to 244 B). It enables zero-cable prototyping and works immediately with VITURE Pro 2 + any existing charging adapter.
-   - **USB 2.0 is preferred for wired daily use** because it eliminates any battery/charging on the glasses, cuts latency to 1–2 ms, and supports 250–1000 Hz 3DoF streaming.
+1. **Support BOTH USB 2.0 and BLE 5.x via one unified binary wire protocol** (defined in [`specs/WIRE_PROTOCOL_SPEC.md`](../../specs/WIRE_PROTOCOL_SPEC.md)), defaulting to **Blink-Triggered Pose Mode**:
+   - **BLE 5.x is highly viable** for Blink-Synchronous 3DoF: instead of continuously flooding BLE with 200 Hz IMU packets, the pod tracks 3DoF locally and transmits an **atomic `EVT_BLINK` packet with the embedded 3DoF quaternion** on each singular blink (~12–20 packets/minute, 7.5–15 ms transport latency — still completing the Android GL update inside the ~60–150 ms closed-eye occlusion window). Optional 100–200 Hz continuous IMU streaming remains supported for testing/smooth modes.
+   - **USB 2.0 is preferred for wired daily use** because it eliminates any battery/charging on the glasses and cuts transport latency to 1–2 ms, giving maximum closed-eye timing margin (and enabling up to 1000 Hz continuous IMU if desired).
 2. **Adopt a phased MCU strategy:**
    - **Phase 1 (Rev A — Prototype) & Phase 2 (Rev B — Wired Single-Cable):** **Espressif ESP32-S3** — single-chip solution with native 8-bit DVP camera interface, SIMD vector extensions (`ESP-NN`), native **USB 2.0 FS OTG**, **BLE 5.0**, and **Wi-Fi** (invaluable during development to stream a live eye-camera preview over HTTP/MJPEG for lens aiming and dataset capture!).
    - **Phase 3 (Rev C — Optional Ultra-Low-Power Wireless):** **Himax WiseEye2 (HX6538)** (Cortex-M55 + Ethos-U55 microNPU, ~1.2–15 mW active vision) paired over SPI with **Nordic nRF52840** (BLE 5.3 + USB 2.0 FS) for 15–20 hour wireless runtime on a tiny 150 mAh LiPo.

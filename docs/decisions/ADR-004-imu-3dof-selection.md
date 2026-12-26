@@ -6,7 +6,7 @@
 
 ## Context
 
-AndBlink-Hardware has an additional goal to support **3DoF head tracking** (pitch, yaw, roll) so AndBlink can stabilize, smoothly follow, or head-pan the offset virtual desktop on display glasses. Although VITURE Pro 2 includes an internal 6-axis IMU + magnetometer (`VID 0x35CA`), relying exclusively on VITURE's proprietary IMU would break hardware portability across other glasses, fail in wireless BLE mode, and prevent microsecond hardware timestamp synchronization with blink events.
+AndBlink-Hardware tracks **3DoF head orientation** (pitch, yaw, roll) so that **during each singular blink**, `AndBlink` updates the virtual desktop's screen location `(offsetX, offsetY)` to the **closest integer pixel** matching the wearer's head movement since the reference pose. Although VITURE Pro 2 includes an internal 6-axis IMU + magnetometer (`VID 0x35CA`), relying exclusively on VITURE's proprietary IMU would break hardware portability across other glasses, fail in wireless BLE mode, and prevent atomic hardware-synchronized pose snapshotting at the exact microsecond of eyelid occlusion (`t_occluded_us`).
 
 ## Decision
 
