@@ -1,46 +1,45 @@
-# ADR-004: 3DoF Head-Tracking IMU Selection & VITURE Pro 2 Coexistence
+# ADR-004: 3DoF Head Tracking via VITURE Pro 2 Built-In IMU (No Custom Pod IMU)
 
-- **Status:** Proposed
-- **Date:** 2026-12-25
-- **Related Docs:** [`IC_PROPOSALS.md`](../IC_PROPOSALS.md), [`IMU_3DOF_SPEC.md`](../../specs/IMU_3DOF_SPEC.md)
+- **Status:** Proposed (Supersedes Onboard IMU Proposal in commit `ffcad27`)
+- **Date:** 2026-12-26
+- **Related Docs:** [`IC_PROPOSALS.md`](../IC_PROPOSALS.md), [`IMU_3DOF_SPEC.md`](../../specs/IMU_3DOF_SPEC.md), [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 
 ## Context
 
-AndBlink-Hardware tracks **3DoF head orientation** (pitch, yaw, roll) so that **during each singular blink**, `AndBlink` updates the virtual desktop's screen location `(offsetX, offsetY)` to the **closest integer pixel** matching the wearer's head movement since the reference pose. Although VITURE Pro 2 includes an internal 6-axis IMU + magnetometer (`VID 0x35CA`), relying exclusively on VITURE's proprietary IMU would break hardware portability across other glasses, fail in wireless BLE mode, and prevent atomic hardware-synchronized pose snapshotting at the exact microsecond of eyelid occlusion (`t_occluded_us`).
+Our primary display-glasses target — the **VITURE Pro 2** — already includes a factory-calibrated **6-axis IMU + magnetometer** rigidly integrated into the glasses frame and exposed to Android over USB 2.0 HID (`VID 0x35CA`, via the official VITURE XR Glasses SDK / `libglasses`) at up to 1000 Hz.
+
+Earlier drafts (commits `813f60d` and `ffcad27`) proposed integrating a separate 6-axis IMU (`LSM6DSV16X` or `ICM-45686`) onto Module A (the Blink Sensor Pod). Re-evaluating the hardware complexity against the VITURE Pro 2 target shows that duplicating an IMU on the clip-on pod adds unnecessary BOM cost, firmware complexity (SFLP/ZUPT bias tracking), and mechanical rigidity/mounting-angle calibration constraints.
 
 ## Decision
 
-1. **Include a dedicated 6-axis IMU on Module A (Sensor Pod), rigidly mounted to the glasses temple:**
-   - **Primary IC:** **STMicroelectronics LSM6DSV16X** — tiny (2.5×3.0 mm), ~0.65 mA active, low noise, strong thermal stability, and features **on-chip SFLP (Sensor Fusion Low Power)** that outputs 6-axis Game Rotation Vector quaternions, gravity vector, and dynamic gyro-bias estimates directly from FIFO while still exposing raw accel/gyro up to 7.68 kHz if custom host-side fusion (VQF/EKF) is desired later.
-   - **High-Precision Alternative (Pin-Compatible Layout Option):** **TDK InvenSense ICM-45686** (*BalancedGyro™*, lowest raw yaw drift) if Rev B firmware moves to host-side VQF/Madgwick fusion on the MCU.
-2. **Use 6-Axis Game Rotation Vector (No Magnetometer) as the Primary 3DoF Mode:**
-   - Magnetometers mounted on display glasses suffer severe hard/soft-iron distortion from the glasses' temple speakers, VITURE's magnetic pogo connector, and indoor steel/electronics. 6-axis fusion completely avoids magnetic yaw jumping, paired with fast one-action recentering (via keyboard hotkey, phone pad, or blink gesture).
-3. **Preserve VITURE Pro 2 Native IMU Passthrough:**
-   - Because Module B forwards USB 2.0 `D+/D-` cleanly to the glasses, the Android app may optionally choose between **AndBlink Pod IMU** (default, synced with blinks) and **VITURE Native IMU** (`VID 0x35CA`) in software settings.
+1. **Remove the dedicated IMU IC from Module A (Blink Sensor Pod):**
+   - Module A becomes a pure, ultra-lightweight **Monocular Blink Sensor Pod** (NIR camera + eye-safe 940 nm LED + Compute/Radio MCU).
+   - Eliminates IMU BOM cost, SPI/I²C routing, sensor-fusion firmware, gyro-bias NVM management, and PCB-to-glasses mounting alignment (`q_mount`).
+2. **Use the VITURE Pro 2 Built-In IMU (`VID 0x35CA`) Directly on Android:**
+   - `AndBlink` reads VITURE Pro 2's continuous 3DoF orientation stream over USB 2.0 via the VITURE Android SDK (or community `0x35CA` HID driver) into a short timestamped ring buffer (`VitureImuRingBuffer`, ~500 ms history).
+   - When Module A emits `EVT_BLINK` (`BLINK_OCCLUDED`) with its synchronized timestamp `t_event_us`, Android maps `t_event_us` into host monotonic time via `CMD_TIME_SYNC`, samples/SLERPs the VITURE 3DoF orientation at that exact instant, and snaps `(offsetX, offsetY)` to the **closest integer pixel** while the eyelid is closed.
+3. **Require Non-Destructive USB 2.0 Passthrough in Module B (Inline Splitter):**
+   - Port 1 of the Module B USB 2.0 Hub (`USB2512B`) MUST transparently pass VITURE Pro 2's `D+/D-` channel (`VID 0x35CA`) to Android so VITURE's built-in IMU works identically in both BLE-Pod mode and Wired-Splitter mode.
+4. **Preserve Future Hardware Abstraction on Android:**
+   - Android consumes 3DoF pose behind a clean `ImuPoseSource` interface (`VitureImuPoseSource` first), keeping the option to plug in other glasses SDKs (e.g., XREAL/Rokid) or revisit an external pod IMU (archived in commit `ffcad27`) only if non-IMU display glasses are ever targeted.
 
 ## Alternatives Considered
 
-1. **CEVA / Hillcrest BNO086 (9-Axis Fusion SiP):**
-   - *Pros:* Turnkey 1 kHz VR quaternions out of the box.
-   - *Cons:* 2.5× larger PCB footprint, 5–10× higher power draw (3–10 mA), 3× unit cost (~$9–12), black-box fusion firmware.
-   - *Verdict:* Acceptable for a quick Phase 1 breadboard benchmark, not chosen as the target PCB IC.
+1. **Dedicated Onboard `LSM6DSV16X` / `ICM-45686` on Module A** *(archived in commit `ffcad27`)*:
+   - *Pros:* Glasses-agnostic; atomic hardware-synced quaternion inside `EVT_BLINK`.
+   - *Cons:* Duplicates hardware already built into VITURE Pro 2; requires rigid temple mounting, factory/user mounting-angle (`q_mount`) calibration, gyro-bias/ZUPT firmware, and extra PCB area/cost.
+   - *Verdict:* Deferred/superseded to simplify Rev A and Rev B hardware.
 
-2. **Bosch BMI270:**
-   - *Pros:* Low cost and power.
-   - *Cons:* Higher filter phase delay and faster yaw drift accumulation compared to LSM6DSV16X and ICM-45686.
-   - *Verdict:* Rejected for AR 3DoF head tracking.
-
-3. **No Onboard IMU (Use VITURE Pro 2 Built-In IMU Only):**
-   - *Pros:* Saves ~$3.50 and 1 chip.
-   - *Cons:* Locks AndBlink-Hardware strictly to VITURE Pro 2 + wired USB; breaks 3DoF in BLE mode and on non-VITURE glasses; loses hardware clock synchronization between IMU pose and blink timestamps.
-   - *Verdict:* Rejected.
+2. **CEVA / Hillcrest `BNO086` on Module A:**
+   - *Verdict:* Rejected for the same duplication, size, power, and cost reasons.
 
 ## Consequences
 
 - **Positive:**
-  - Low-power (< 2.5 mW), MCU-offloaded 6-axis quaternions out of the box via LSM6DSV16X SFLP.
-  - Zero magnetic jitter near VITURE's magnetic pogo connector and speakers.
-  - Identical 3DoF behavior across both USB and BLE transports and across any brand of display glasses.
+  - **Simpler, lighter Module A (~3–6 g):** Only eye sensing + MCU + optional battery/USB. No rigid IMU alignment requirement on the clip-on mount.
+  - **Factory-aligned optics-to-IMU geometry:** VITURE's internal IMU is rigidly coupled to the micro-OLED chassis at the factory — zero `q_mount` calibration needed.
+  - **Smaller, faster blink packets:** `EVT_BLINK` drops from 24 B to 16 B payload (28 B total wire frame), cutting wire/BLE overhead further.
+  - **Day-1 BLE prototype works immediately:** Phone connects to VITURE Pro 2 over USB-C (for DP video + VITURE IMU) and to Module A over BLE 5.x (for `EVT_BLINK` only) — zero custom USB-C splitter needed to validate the full blink-synchronous 3DoF experience!
 - **Negative / Mitigations:**
-  - Without a magnetometer, slow yaw drift (~0.5–3°/min depending on calibration) will accumulate over long sessions.
-  - *Mitigation:* Run stationary auto-zero gyro bias calibration (built into LSM6DSV16X SFLP + firmware ZUPT), thermally stabilize on startup, and expose a zero-latency **Recenter 3DoF** command in [`specs/WIRE_PROTOCOL_SPEC.md`](../../specs/WIRE_PROTOCOL_SPEC.md) (triggerable by hotkey, phone button, or configured blink gesture).
+  - **Two separate clock domains** (VITURE USB IMU vs. Module A blink clock). *Mitigation:* Periodic lightweight `CMD_TIME_SYNC` aligns Module A's `timestamp_us` to Android monotonic time within `< 1 ms` (USB) / `< 5 ms` (BLE), allowing exact timestamp lookup in `VitureImuRingBuffer`.
+  - **Tied to glasses with an accessible onboard IMU** (e.g., VITURE Pro 2). *Mitigation:* Matches the stated primary use case; onboard IMU specs (`LSM6DSV16X`/`ICM-45686`) remain preserved in commit `ffcad27` if ever needed later.

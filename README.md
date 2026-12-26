@@ -1,16 +1,16 @@
-# AndBlink-Hardware — Monocular Blink Detection, 3DoF Head Tracking & USB-C Splitter for Display Glasses
+# AndBlink-Hardware — Monocular Blink Detection & USB-C Splitter for VITURE Pro 2 Display Glasses
 
 **AndBlink-Hardware** is the companion hardware repository to [**AndBlink**](https://github.com/E-Leask/AndBlink) (Android Desktop Mode display-offset compositor for micro-OLED display glasses).
 
-While the Android app shifts and masks the virtual desktop over `#000000` black (turning micro-OLED pixels transparent/off), this hardware module enables **Blink-Synchronous 3DoF Screen Positioning**:
+While the Android app shifts and masks the virtual desktop over `#000000` black (turning micro-OLED pixels transparent/off), this hardware adds **Blink-Synchronous 3DoF Screen Positioning** with minimal on-glasses hardware by **reusing the VITURE Pro 2's built-in 3DoF IMU**:
 
-1. **Monocular Eye Viewing & Singular Blink Detection** — Observes one eye in near-infrared (NIR) and emits an ultra-low-latency **blink-occluded trigger** the instant the wearer's eyelid closes during a natural single blink.
-2. **3DoF Head Tracking → Closest Integer-Pixel Snap During Blinks** — Continuously tracks 6-axis 3DoF head orientation on-device; the moment a singular blink occludes the eye, `AndBlink` snaps the virtual desktop's `(offsetX, offsetY)` to the **closest integer pixel** matching the accumulated 3DoF head movement — **completing the screen update while the eyelid is closed**. Between blinks the image stays 100% locked at crisp 1:1 native pixels with zero jitter, zero sub-pixel blur, and zero continuous GPU churn.
-3. **Dual-Transport Phone Connectivity (USB-C Inline Splitter + BLE 5.x)** —
-   - **Primary target (wired):** An inline **USB-C DP Alt Mode + USB 2.0 Splitter** connecting `Phone ⇄ AndBlink Splitter ⇄ VITURE Pro 2` over the single USB-C cable already used by the glasses (zero battery on glasses, ~1–2 ms transport latency, optional PD charge-through).
-   - **Secondary / Day-1 target (wireless):** **Bluetooth Low Energy (BLE 5.x GATT)** so the lightweight monocular sensor pod works immediately with *any* phone, glasses, or third-party charging adapter — and with Blink-Triggered Pose Mode, radio traffic drops to tiny bursts on each blink.
+1. **Monocular Eye Viewing & Singular Blink Detection (Module A — ~3–6 g):** Observes one eye in near-infrared (NIR) and emits an ultra-low-latency **`BLINK_OCCLUDED`** trigger (with synchronized timestamp) the instant the wearer's eyelid closes during a natural single blink. **No custom IMU IC is needed on the pod.**
+2. **3DoF Head Tracking via VITURE Pro 2 Onboard IMU → Closest Integer-Pixel Snap:** `AndBlink` reads the VITURE Pro 2's factory-calibrated internal IMU (`VID 0x35CA`, USB 2.0 HID) into a rolling timestamped buffer. The instant `BLINK_OCCLUDED` arrives from Module A, Android samples the VITURE 3DoF orientation at `t_occluded`, rounds the resulting screen offset to the **closest integer pixel**, and updates `OffsetGLRenderer` **while the eyelid is still closed**.
+3. **Dual-Transport Phone Connectivity (USB-C Inline Splitter + BLE 5.x):**
+   - **Primary target (wired):** An inline **USB-C DP Alt Mode + USB 2.0 Splitter (Module B)** connecting `Phone ⇄ AndBlink Splitter ⇄ VITURE Pro 2` over one USB-C cable (passing DP video + VITURE's USB 2.0 IMU/audio untouched on Hub Port 1 while connecting the Blink Pod on Hub Port 2 — zero battery on glasses, ~1–2 ms latency, optional PD charge-through).
+   - **Secondary / Day-1 target (wireless):** **Bluetooth Low Energy (BLE 5.x GATT)** sending tiny 28-byte blink packets (~12–20/min) directly to the phone while VITURE Pro 2 plugs normally into the phone's USB-C port for DP video + onboard IMU!
 
-> **History Note:** Multi-blink gestures (`DOUBLE_BLINK`, `TRIPLE_BLINK`, `LONG_BLINK`) and binocular wink concepts from the initial draft are preserved in commit [`813f60d`](https://github.com/E-Leask/AndBlink-Hardware/commit/813f60df9a050399136fcc71006f4d512d953fd2) as optional future extensions. The active baseline specification focuses on **monocular singular-blink occlusion detection** driving **blink-synchronous 3DoF integer-pixel updates**.
+> **History Note:** Earlier drafts exploring multi-blink/wink gestures (`813f60d`) and a custom onboard Pod IMU (`LSM6DSV16X`/`ICM-45686`, `ffcad27`) are preserved in git commit history if ever needed for non-IMU display glasses.
 
 ---
 
@@ -18,7 +18,7 @@ While the Android app shifts and masks the virtual desktop over `#000000` black 
 
 ```mermaid
 flowchart LR
-    PHONE["Android Phone\n(AndBlink App)\nSnaps OffsetStore to Closest Integer Pixel\nDuring Closed-Eye Window"]
+    PHONE["Android Phone (AndBlink App)\nCorrelates BLINK_OCCLUDED + VITURE 3DoF IMU\n-> Snaps OffsetStore to Closest Integer Pixel"]
 
     subgraph SPLITTER["Module B: Inline USB-C Splitter Puck (Wired Mode)"]
         PD["USB-C PD & DP Alt-Mode\nController + HS Mux/Redriver\n(TPS65988 + TUSB1046A / VL105)"]
@@ -27,22 +27,20 @@ flowchart LR
         CHG --> PD
     end
 
-    GLASSES["VITURE Pro 2 Glasses\nDP Video (1080p@120Hz)\n+ USB 2.0 (Audio / Native IMU 0x35CA)"]
+    GLASSES["VITURE Pro 2 Glasses\nDP Video (1080p@120Hz)\n+ Built-In 3DoF IMU & Audio (USB 2.0 VID 0x35CA)"]
 
-    subgraph POD["Module A: Monocular Clip-On Sensor Pod (~5-8 g)"]
+    subgraph POD["Module A: Monocular Blink Pod (~3-6 g, No Custom IMU)"]
         CAM["Monocular NIR Eye Camera\nHM0360 / OV7251\n+ 940 nm Eye-Safe LED"]
-        IMU["6-Axis 3DoF IMU\nLSM6DSV16X (SFLP)\nor ICM-45686"]
         MCU["Compute & Radio MCU\nESP32-S3 (Rev A Proto)\nor HX6538 + nRF52840 (Rev C)"]
         CAM --> MCU
-        IMU --> MCU
     end
 
     PHONE <==>|"Single USB-C Cable\n(DP Alt Mode + USB 2.0 + PD)"| PD
     PD ==>|"DP Alt Mode Lanes + SBU + 5V"| GLASSES
     PD <-->|"USB 2.0 D+/D-"| HUB
-    HUB <-->|"Port 1: USB 2.0"| GLASSES
-    HUB <-->|"Port 2: USB 2.0 + 5V"| MCU
-    MCU -.->|"BLE 5.x GATT\n(Atomic Blink + 3DoF Pose)"| PHONE
+    HUB <-->|"Port 1: USB 2.0\n(VITURE Onboard IMU 0x35CA)"| GLASSES
+    HUB <-->|"Port 2: USB 2.0 + 5V\n(Blink Triggers)"| MCU
+    MCU -.->|"BLE 5.x GATT\n(Tiny 28 B Blink Triggers)"| PHONE
 ```
 
 ---
@@ -51,18 +49,18 @@ flowchart LR
 
 | Document | Purpose |
 |---|---|
-| [`docs/IC_PROPOSALS.md`](docs/IC_PROPOSALS.md) | Trade-off matrices and IC proposals for Monocular Eye Sensing, Compute/Connectivity MCU, 3DoF IMU, and the USB-C DP Alt Mode Splitter, plus 3 complete reference BOM stacks |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Detailed hardware/firmware/Android system architecture, blink-occlusion latency budget, power budgets, and VITURE Pro 2 integration diagrams |
-| [`docs/decisions/README.md`](docs/decisions/README.md) | Architecture Decision Records (ADRs) capturing the *why* behind each major hardware and protocol choice |
+| [`docs/IC_PROPOSALS.md`](docs/IC_PROPOSALS.md) | Trade-off matrices and IC proposals for Monocular Eye Sensing, Compute/Connectivity MCU, and the USB-C DP Alt Mode Splitter, plus 3 simplified BOM stacks (no custom IMU needed) |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System architecture, Android-side VITURE IMU + Blink correlation pipeline, closed-eye latency budget, and power budgets |
+| [`docs/decisions/README.md`](docs/decisions/README.md) | Architecture Decision Records (ADRs) capturing the *why* behind each hardware and protocol choice |
 | [`specs/BLINK_DETECTION_SPEC.md`](specs/BLINK_DETECTION_SPEC.md) | Monocular singular-blink occlusion detector (`BLINK_OCCLUDED` / `BLINK_OPEN`), timing budget to beat eyelid reopening, false-snap guardrails, and calibration |
-| [`specs/IMU_3DOF_SPEC.md`](specs/IMU_3DOF_SPEC.md) | Coordinate frame convention, 3DoF quaternion snapshotting at blink onset, closest-integer-pixel mapping (`round(ΔoffsetX, ΔoffsetY)`), drift/recenter, and VITURE Pro 2 coexistence |
-| [`specs/WIRE_PROTOCOL_SPEC.md`](specs/WIRE_PROTOCOL_SPEC.md) | Unified binary wire protocol shared across USB (Vendor Bulk) and BLE GATT, featuring atomic `EVT_BLINK` packets with embedded 3DoF quaternion snapshots |
+| [`specs/IMU_3DOF_SPEC.md`](specs/IMU_3DOF_SPEC.md) | 3DoF head-tracking specification using **VITURE Pro 2's built-in IMU (`0x35CA`)** on Android, timestamp ring-buffer lookup via `CMD_TIME_SYNC`, and closest-integer-pixel mapping (`round(ΔoffsetX, ΔoffsetY)`) |
+| [`specs/WIRE_PROTOCOL_SPEC.md`](specs/WIRE_PROTOCOL_SPEC.md) | Unified binary wire protocol shared across USB (Vendor Bulk) and BLE GATT for the Blink Pod (`EVT_BLINK` = 16 B payload / 28 B frame, `CMD_TIME_SYNC`, calibration & health) |
 
 ---
 
 ## Phased Bring-Up Roadmap
 
-1. **Phase 0 (Current — Spec & IC Selection):** Lock IC proposals, ADRs, monocular singular-blink + 3DoF integer-pixel snap specs, and binary wire protocol.
-2. **Phase 1 (Rev A — Bench & Clip-On Prototype):** Build **Module A (Monocular Sensor Pod)** using off-the-shelf dev hardware (**ESP32-S3** + NIR camera + **LSM6DSV16X** breakout) connected over **BLE 5.x** (or a COTS USB-C hub). Validate closed-eye update latency, IEC 62471 NIR irradiance, and blink-synchronous 3DoF snapping in `AndBlink`.
-3. **Phase 2 (Rev B — Custom Sensor Pod PCB + Inline USB-C Splitter):** Design a miniaturized clip-on Sensor Pod PCB and bring up **Module B (Inline USB-C DP Alt Mode + USB 2.0 Splitter)** with controlled-impedance 4/6-layer routing for VITURE Pro 2 single-cable operation (with optional PD charge-through).
-4. **Phase 3 (Rev C — Ultra-Low-Power Wireless Option):** Optionally migrate Module A compute to **Himax WiseEye2 (HX6538) + HM0360** (+ nRF52840) for all-day battery life.
+1. **Phase 0 (Current — Spec & IC Selection):** Lock simplified Blink-Only Pod IC proposals, ADRs, VITURE IMU + blink correlation specs, and wire protocol.
+2. **Phase 1 (Rev A — Bench & Clip-On Prototype):** Build **Module A (Monocular Blink Pod)** using a single off-the-shelf dev board (**Seeed XIAO ESP32S3 Sense** + IR-cut removed lens + 940 nm eye-safe LED) connected over **BLE 5.x** while VITURE Pro 2 plugs straight into the phone's USB-C port (supplying DP video + onboard 3DoF IMU!). Validate closed-eye update latency, IEC 62471 NIR safety, and blink-synchronous 3DoF snapping in `AndBlink`.
+3. **Phase 2 (Rev B — Custom Blink Pod PCB + Inline USB-C Splitter):** Design a featherweight clip-on Blink Pod PCB and bring up **Module B (Inline USB-C DP Alt Mode + USB 2.0 Splitter)** so VITURE Pro 2 + Blink Pod share one phone USB-C cable with zero battery on the glasses.
+4. **Phase 3 (Rev C — Ultra-Low-Power Wireless Option):** Optionally migrate Module A compute to **Himax WiseEye2 (HX6538) + HM0360** (+ nRF52840) for multi-day wireless battery life.

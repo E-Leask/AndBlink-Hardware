@@ -44,7 +44,7 @@ We want the AndBlink Sensor Pod to share this single phone USB-C connection ("th
 
 - **Positive:**
   - True single-cable experience on the phone with zero battery required on the glasses.
-  - Preserves 100% of VITURE Pro 2 functionality (120 Hz micro-OLED, audio, tinting, native IMU `VID 0x35CA`).
+  - Preserves 100% of VITURE Pro 2 functionality — critically including **VITURE's onboard 3DoF IMU (`VID 0x35CA`)** over USB 2.0 Hub Port 1 alongside 120 Hz micro-OLED, audio, and electrochromic tinting.
   - Optional PD Charge-In makes the AndBlink splitter an *upgrade* over a bare cable rather than an inconvenience.
 - **Negative / Mitigations:**
   - High-speed 4/6-layer controlled-impedance PCB (85 Ω DP / 90 Ω USB 2.0) + TPS65988 configuration increases Phase 2 engineering effort.

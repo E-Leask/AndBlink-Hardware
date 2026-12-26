@@ -6,15 +6,15 @@
 
 ## Context
 
-The Sensor Pod must run real-time eye-blink detection (< 15 ms per frame), sample and timestamp the 3DoF IMU (100–500 Hz), and send data to the Android phone. Two transport options are requested:
+The Blink Sensor Pod must run real-time monocular eye-blink detection (< 10–15 ms per frame) and report timestamped `BLINK_OCCLUDED` / `BLINK_OPEN` triggers to the Android phone (where 3DoF head orientation is read directly from the VITURE Pro 2's built-in IMU per [ADR-004](ADR-004-imu-3dof-selection.md)). Two transport options are requested:
 1. **Wired USB 2.0** over the same USB-C cable as the VITURE Pro 2 display glasses (via an inline splitter).
 2. **Bluetooth Low Energy (BLE)** if viable.
 
 ## Decision
 
-1. **Support BOTH USB 2.0 and BLE 5.x via one unified binary wire protocol** (defined in [`specs/WIRE_PROTOCOL_SPEC.md`](../../specs/WIRE_PROTOCOL_SPEC.md)), defaulting to **Blink-Triggered Pose Mode**:
-   - **BLE 5.x is highly viable** for Blink-Synchronous 3DoF: instead of continuously flooding BLE with 200 Hz IMU packets, the pod tracks 3DoF locally and transmits an **atomic `EVT_BLINK` packet with the embedded 3DoF quaternion** on each singular blink (~12–20 packets/minute, 7.5–15 ms transport latency — still completing the Android GL update inside the ~60–150 ms closed-eye occlusion window). Optional 100–200 Hz continuous IMU streaming remains supported for testing/smooth modes.
-   - **USB 2.0 is preferred for wired daily use** because it eliminates any battery/charging on the glasses and cuts transport latency to 1–2 ms, giving maximum closed-eye timing margin (and enabling up to 1000 Hz continuous IMU if desired).
+1. **Support BOTH USB 2.0 and BLE 5.x via one unified binary wire protocol** (defined in [`specs/WIRE_PROTOCOL_SPEC.md`](../../specs/WIRE_PROTOCOL_SPEC.md)):
+   - **BLE 5.x is exceptionally viable** now that the Pod sends **blink events only** (~12–20 tiny 28-byte packets per minute, 7.5–15 ms transport latency) while VITURE Pro 2's USB-C link delivers 3DoF IMU data directly to Android! BLE radio duty cycle is negligible, and Rev A works immediately with VITURE Pro 2 + any existing charging adapter.
+   - **USB 2.0 is preferred for wired daily use** because it eliminates any battery/charging on the glasses and cuts blink-trigger transport latency to 1–2 ms, giving maximum closed-eye timing margin before the eyelid reopens.
 2. **Adopt a phased MCU strategy:**
    - **Phase 1 (Rev A — Prototype) & Phase 2 (Rev B — Wired Single-Cable):** **Espressif ESP32-S3** — single-chip solution with native 8-bit DVP camera interface, SIMD vector extensions (`ESP-NN`), native **USB 2.0 FS OTG**, **BLE 5.0**, and **Wi-Fi** (invaluable during development to stream a live eye-camera preview over HTTP/MJPEG for lens aiming and dataset capture!).
    - **Phase 3 (Rev C — Optional Ultra-Low-Power Wireless):** **Himax WiseEye2 (HX6538)** (Cortex-M55 + Ethos-U55 microNPU, ~1.2–15 mW active vision) paired over SPI with **Nordic nRF52840** (BLE 5.3 + USB 2.0 FS) for 15–20 hour wireless runtime on a tiny 150 mAh LiPo.
@@ -39,7 +39,7 @@ The Sensor Pod must run real-time eye-blink detection (< 15 ms per frame), sampl
 ## Consequences
 
 - **Positive:**
-  - Rev A can be prototyped in days using a ~$14 Seeed XIAO ESP32S3 Sense + LSM6DSV16X breakout over BLE while Module B (USB-C splitter) is still in PCB design.
+  - Rev A can be prototyped in days using a ~$14 Seeed XIAO ESP32S3 Sense (with zero external IMU breakout needed!) over BLE while VITURE Pro 2 provides 3DoF directly over USB-C.
   - Privacy by design: no raw eye imagery leaves the pod during normal use.
   - Identical Android parser works for both BLE and USB transports.
 - **Negative / Mitigations:**

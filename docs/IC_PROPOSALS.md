@@ -11,10 +11,10 @@
 | Requirement | Priority | Target / Constraint |
 |---|---|---|
 | **Monocular eye viewing & singular blink onset** | Core | Direct NIR observation of **1 eye**; ultra-low-latency `BLINK_OCCLUDED` trigger (< 20 ms USB / < 35 ms BLE) so the screen snaps **while the eyelid is closed**; high precision to avoid false open-eye snaps |
-| **3DoF head tracking → closest integer-pixel snap** | Core | Continuous on-device 6-axis 3DoF orientation; atomic pose snapshot bundled into each `BLINK_OCCLUDED` packet (plus optional continuous 100–500 Hz stream) so Android updates `(offsetX, offsetY)` to the closest integer pixel during the blink |
-| **Single USB-C splitter with VITURE Pro 2** | Nice-to-have (High Value) | Pass through 2/4-lane DP Alt Mode (1080p@120Hz / 3840×1080) + split USB 2.0 (`D+/D-`) so VITURE audio/IMU (`VID 0x35CA`) and AndBlink Pod share one phone USB-C port; optional PD charge-through |
-| **Bluetooth (BLE) connectivity** | Nice-to-have (Viability Check) | Viable standalone wireless link for prototyping & glasses/adapter independence; Blink-Triggered Pose Mode keeps BLE traffic minimal |
-| **Weight & Thermal at Glasses** | Physical | Monocular Sensor Pod mounted on one temple ≤ 8 g; surface temp rise < 5 °C; IEC 62471 Exempt Group NIR eye safety |
+| **3DoF head tracking → closest integer-pixel snap** | Core | **Reuses VITURE Pro 2's built-in 6-axis IMU (`VID 0x35CA`)** directly on Android — no custom IMU IC needed on Module A! Android correlates `BLINK_OCCLUDED` timestamp (`CMD_TIME_SYNC`) with VITURE IMU buffer and snaps `(offsetX, offsetY)` to the closest integer pixel during the blink |
+| **Single USB-C splitter with VITURE Pro 2** | Nice-to-have (High Value) | Pass through 2/4-lane DP Alt Mode (1080p@120Hz / 3840×1080) + split USB 2.0 (`D+/D-`) so VITURE's built-in IMU/audio (`VID 0x35CA`) and AndBlink Blink Pod share one phone USB-C port; optional PD charge-through |
+| **Bluetooth (BLE) connectivity** | Nice-to-have (Viability Check) | Exceptionally viable — Blink Pod sends only tiny 28 B blink triggers over BLE while VITURE Pro 2 stays plugged straight into the phone for DP video + onboard IMU |
+| **Weight & Thermal at Glasses** | Physical | Monocular Blink Pod mounted on one temple ≤ 6 g; surface temp rise < 5 °C; IEC 62471 Exempt Group NIR eye safety |
 
 ---
 
@@ -49,7 +49,7 @@ To fulfill *"view eye, observe blinks"*, we evaluate three optical sensing modal
 
 ## 3. Subsystem 2: Compute & Connectivity MCU Proposals
 
-The MCU must capture eye frames (or proximity samples), execute real-time blink classification (< 15 ms processing time), read/timestamp the 3DoF IMU, and report packets over **USB 2.0** and/or **BLE 5.x**.
+Because 3DoF head tracking is handled by the **VITURE Pro 2's onboard IMU** ([ADR-004](decisions/ADR-004-imu-3dof-selection.md)), the Blink Pod MCU only needs to capture monocular eye frames, run real-time blink occlusion detection (< 10–15 ms), maintain `CMD_TIME_SYNC`, and emit tiny 28-byte `EVT_BLINK` packets over **USB 2.0** and/or **BLE 5.x**.
 
 ### 3.1 Candidate Comparison
 
@@ -66,36 +66,26 @@ The MCU must capture eye frames (or proximity samples), execute real-time blink 
 
 | Metric | Wired USB 2.0 (via Inline Splitter) | Bluetooth Low Energy (BLE 5.0/5.3, 2M PHY) |
 |---|---|---|
-| **Blink-Occluded + 3DoF Snap Latency** | **1–2 ms transport** (~19–41 ms total occlusion-to-OLED @ 120 Hz) | **7.5–15 ms transport** (~30–54 ms total occlusion-to-OLED @ 120 Hz — still fits inside ~60–150 ms closed-eye window!) |
-| **3DoF IMU Traffic (Blink-Triggered Mode)** | Atomic pose inside `EVT_BLINK` (~0.3 pkt/s) + optional 250–1000 Hz continuous | Atomic pose inside `EVT_BLINK` (~0.3 pkt/s, ultra-low radio power!) + optional 100–200 Hz continuous |
-| **Power / Battery on Glasses** | **Zero battery!** Bus-powered from phone VBUS (~0.1–0.4 W) | Requires onboard LiPo (~100–200 mAh, +4–6 g); ~2–2.5 hrs on ESP32-S3, **25–35 hrs** on HX6538+nRF in Blink-Triggered Mode |
-| **VITURE Pro 2 Compatibility** | Requires custom DP Alt Mode + USB 2.0 splitter PCB (Phase 2) | **100% immediate compatibility** with VITURE Pro 2, VITURE charging adapters, and any other glasses |
+| **Blink-Occluded Trigger Latency** | **1–2 ms transport** (~19–41 ms total occlusion-to-OLED @ 120 Hz) | **7.5–15 ms transport** (~30–54 ms total occlusion-to-OLED @ 120 Hz — still fits inside ~60–150 ms closed-eye window!) |
+| **Wire / Radio Traffic** | Tiny 28 B `EVT_BLINK` (~12–20 pkt/min) + 1 Hz health | Tiny 28 B `EVT_BLINK` (~12–20 pkt/min) + 1 Hz health (negligible BLE radio duty!) |
+| **3DoF IMU Source** | VITURE Pro 2 onboard IMU (`0x35CA`) via Splitter Hub Port 1 | VITURE Pro 2 onboard IMU (`0x35CA`) directly over phone's USB-C port |
+| **Power / Battery on Glasses** | **Zero battery!** Bus-powered from phone VBUS (~0.1–0.4 W) | Requires onboard LiPo (~100–200 mAh, +4–6 g); ~2–2.5 hrs on ESP32-S3, **30–40 hrs** on HX6538+nRF |
+| **VITURE Pro 2 Compatibility** | Requires custom DP Alt Mode + USB 2.0 splitter PCB (Phase 2) | **100% immediate Day-1 compatibility** with VITURE Pro 2 & any VITURE charging adapter |
 | **Android Permissions** | `android.hardware.usb.host` (USB permission prompt once per VID/PID) | `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` (standard Android BLE GATT) |
 
-**Verdict:** **BLE is completely viable** — and even better suited to **Blink-Synchronous 3DoF** than continuous head-tracking, because sending an atomic `EVT_BLINK` + 3DoF quaternion only when a blink occurs slashes BLE radio overhead while still landing inside the natural blink occlusion window! **USB 2.0 via the inline splitter** remains the ideal daily-use wired target for the tightest closed-eye timing margin (~1–2 ms transport) and zero battery on the glasses. Using a **dual-transport MCU** (`ESP32-S3` in Rev A; `HX6538 + nRF52840` in Rev C) with one unified binary protocol supports both seamlessly.
+**Verdict:** Dropping the custom IMU makes **BLE even stronger** — Module A only sends tiny blink triggers (~0.3 pkt/s), while VITURE Pro 2's USB-C cable handles DP video and onboard 3DoF IMU directly. **USB 2.0 via the inline splitter** remains the ideal daily-use wired target for the tightest closed-eye timing margin (~1–2 ms transport) and zero battery on the glasses. Using a **dual-transport MCU** (`ESP32-S3` in Rev A; `HX6538 + nRF52840` in Rev C) supports both seamlessly.
 
 ---
 
-## 4. Subsystem 3: 3DoF Head-Tracking IMU Proposals
+## 4. Subsystem 3: 3DoF Head-Tracking IMU (VITURE Pro 2 Onboard — Zero Custom IC!)
 
-AR/display glasses demand ultra-low gyro noise, thermal stability, low latency, and **immunity to magnetic interference** (micro-OLED speakers, magnetic pogo cables like VITURE's, and indoor wiring corrupt magnetometers). Therefore, **6-axis Game Rotation Vector** (accelerometer + gyroscope fusion without magnetometer yaw) is the preferred primary 3DoF mode, paired with fast one-tap/blink-triggered yaw recentering.
+Per **[ADR-004](decisions/ADR-004-imu-3dof-selection.md)**, AndBlink-Hardware **does not integrate a custom IMU IC** on Module A:
 
-### 4.1 Candidate Comparison
-
-| IMU IC | Axes & Fusion | Gyro Noise / Drift | Max ODR / Fusion Rate | Active Current | Package | Approx. Unit Cost | Key Pros & Cons |
-|---|---|---|---|---|---|---|---|
-| **STMicroelectronics LSM6DSV16X** *(Recommended Primary)* | 6-axis + **On-chip SFLP** (Game Rotation Vector quaternion, gravity, gyro bias) | Very low noise (~2.8 mdps/√Hz) & strong thermal stability | Raw up to 7.68 kHz; **SFLP up to 480 Hz** | **~0.65 mA** (high-perf + SFLP) | 2.5 × 3.0 × 0.83 mm LGA-14 | ~$3–4 | **Pro:** Best all-around balance — tiny, < 2.5 mW, built-in 6-axis SFLP quaternion + dynamic gyro-bias estimation offloads MCU, AND outputs raw data if custom VQF/EKF fusion is ever wanted. |
-| **TDK InvenSense ICM-45686** *(Recommended Highest Precision)* | Raw 6-axis (*BalancedGyro™*, APEX) | **Best-in-class** thermal stability & lowest yaw drift | Up to 32 kHz (typical 1 kHz) | ~0.7–1.2 mA | 2.5 × 3.0 × 0.81 mm LGA-14 | ~$3–5 | **Pro:** Top choice in open-source VR tracking (SlimeVR) for minimal yaw drift and vibration immunity. **Con:** No on-chip quaternion fusion — host MCU must run VQF/Madgwick/Mahony. |
-| **CEVA / Hillcrest BNO086** | 9-axis SiP (Accel + Gyro + Mag + Cortex-M0+ *MotionEngine*) | Good (hardware-managed dynamic calibration) | Up to **1 kHz** (Gyro-Integrated Rotation Vector) | ~3–10 mA | 3.8 × 5.2 × 1.13 mm LGA-28 | ~$9–12 | **Pro:** Turnkey VR/AR quaternions out of the box (Game Rotation Vector ignores mag). **Con:** Larger, 5–10× higher power, 3× cost, black-box firmware. |
-| **TDK InvenSense ICM-42688-P** | Raw 6-axis | Ultra-low noise (~2.8 mdps/√Hz) | Up to 32 kHz | ~0.88 mA | 2.5 × 3.0 mm LGA-14 | ~$3 | **Pro:** Mature, widely available. **Con:** Superseded by ICM-45686; more sensitive to PCB mechanical stress and thermal drift. |
-| **Bosch Sensortec BMI270** | Raw 6-axis (wearable smart features) | Moderate (higher drift & filter phase delay) | Up to 1.6 kHz | ~0.68 mA | 2.5 × 3.0 mm LGA-14 | ~$2 | **Pro:** Cheap and low-power. **Con:** Higher yaw drift and group delay make it less suitable for AR head tracking than LSM6DSV16X or ICM-45686. |
-
-### 4.2 VITURE Pro 2 Built-In IMU Coexistence
-VITURE Pro 2 already includes an internal 6-axis IMU + magnetometer exposed over USB HID (`VID 0x35CA`, accessed via VITURE's SDK). We **still include a dedicated IMU on the AndBlink Sensor Pod** because:
-1. **Glasses-agnostic:** Works identically on VITURE Pro 2, XREAL, Rokid, RayNeo, or future waveguide glasses.
-2. **BLE standalone support:** Works even when the glasses are connected through a non-data adapter or when AndBlink operates wirelessly.
-3. **Hardware timestamp synchronization:** Blink events and 3DoF orientation share the exact same microsecond MCU clock (`timestamp_us`), enabling gaze/head-motion-compensated blink filtering and synced triggers.
-4. **Non-destructive passthrough:** Our inline USB 2.0 hub preserves VITURE's `D+/D-` channel untouched, allowing the Android app to select **Pod IMU** or **VITURE Native IMU** in settings.
+- **Primary 3DoF Source:** **VITURE Pro 2 built-in 6-axis IMU + magnetometer**, factory-aligned to the display chassis and exposed over USB 2.0 HID (`VID 0x35CA`) via the official VITURE Android SDK (`libglasses`) at up to 1000 Hz.
+- **Architectural Consequence:**
+  - Eliminates IMU BOM cost (~$3–5), SPI/I²C PCB traces, SFLP/ZUPT firmware, and rigid temple-mounting angle calibration (`q_mount`).
+  - Makes **non-destructive USB 2.0 passthrough on Port 1 of Module B** a hard requirement so VITURE's `0x35CA` HID interface stays live in wired splitter mode.
+- **Archived Custom IMU Evaluations (for Future Non-IMU Glasses):** If a future hardware revision targets display glasses that lack an accessible onboard IMU, the full trade-off matrix comparing **STMicroelectronics LSM6DSV16X** (6-axis SFLP, recommended), **TDK ICM-45686** (*BalancedGyro™*), **CEVA BNO086**, **ICM-42688-P**, and **BMI270** is preserved in git commit [`ffcad27`](https://github.com/E-Leask/AndBlink-Hardware/commit/ffcad27).
 
 ---
 
@@ -144,13 +134,13 @@ To make component decisions actionable across development phases, we propose thr
 
 | Stack | Target Phase | Eye Sensor + LED | Compute / Radio MCU | 3DoF IMU | USB-C Splitter (Module B) | Est. Pod Power | Est. BOM (1-off / 100-qty) |
 |---|---|---|---|---|---|---|---|
-| **Stack 1: Rapid Prototype** *(Recommended Start)* | **Phase 1 (Rev A)** | **GC0308 / OV2640** (IR-cut removed) or **HM01B0** + 850/940 nm LED | **ESP32-S3** (e.g., Seeed XIAO ESP32S3 Sense) | **LSM6DSV16X** (breakout) | *Deferred* — connect via **BLE 5.0** (or COTS USB-C hub) | ~350–500 mW | ~$25–35 (COTS boards) |
-| **Stack 2: Wired Single-Cable Production** *(Recommended Target)* | **Phase 2 (Rev B)** | **Himax HM0360** + 940 nm SFH 4059 LED + 940 nm bandpass lens | **ESP32-S3-FN8** (or **STM32H7** if wired-only) | **LSM6DSV16X** (or **ICM-45686**) | **TI TPS65988** + **TUSB1046A-DCI** + **Microchip USB2512B** (+ optional 65W PD Charge-In) | ~250–350 mW (Pod, bus-powered) + ~400 mW (Splitter) | ~$38–52 (1-off) / ~$18–26 (100-qty) |
-| **Stack 3: Ultra-Low-Power Wireless** *(Future Battery-First)* | **Phase 3 (Rev C)** | **Himax HM0360** + 940 nm SFH 4059 | **Himax HX6538 (WE2)** + **Nordic nRF52840** (BLE 5.3 + USB) | **LSM6DSV16X** (SFLP) | Optional (same Module B via USB port when tethered) | **~15–35 mW** (8–15+ hrs on 150 mAh LiPo) | ~$30–40 (Pod only) |
+| **Stack 1: Rapid Prototype** *(Recommended Start)* | **Phase 1 (Rev A)** | **GC0308 / OV2640** (IR-cut removed) or **HM01B0** + 850/940 nm LED | **ESP32-S3** (single **Seeed XIAO ESP32S3 Sense** board!) | **VITURE Pro 2 Onboard (`0x35CA`)** | *Deferred* — Blink Pod on **BLE 5.0**, Glasses direct USB-C | ~270–480 mW | **~$16–22** (1 board + LED/resistor!) |
+| **Stack 2: Wired Single-Cable Production** *(Recommended Target)* | **Phase 2 (Rev B)** | **Himax HM0360** + 940 nm SFH 4059 LED + 940 nm bandpass lens | **ESP32-S3-FN8** (or **STM32H7** if wired-only) | **VITURE Pro 2 Onboard (`0x35CA`)** via Hub Port 1 | **TI TPS65988** + **TUSB1046A-DCI** + **Microchip USB2512B** (+ optional 65W PD Charge-In) | ~210–350 mW (Pod) + ~400 mW (Splitter) | ~$34–46 (1-off) / ~$15–22 (100-qty) |
+| **Stack 3: Ultra-Low-Power Wireless** *(Future Battery-First)* | **Phase 3 (Rev C)** | **Himax HM0360** + 940 nm SFH 4059 | **Himax HX6538 (WE2)** + **Nordic nRF52840** (BLE 5.3 + USB) | **VITURE Pro 2 Onboard (`0x35CA`)** | Optional (same Module B via USB port when tethered) | **~12–25 mW** (30–40 hrs on 150 mAh LiPo) | ~$26–34 (Pod only) |
 
 ---
 
 ## 7. Open Questions Before PCB Capture
-1. **Left vs. Right Eye Temple Mount:** Monocular sensing is confirmed as the baseline — should the Rev A mechanical clip target the **right temple** (opposite or same side as VITURE Pro 2's magnetic cable) or be symmetric/reversible (handled in firmware via `eye_id` and `q_mount`)? *(Recommended: reversible clip + firmware `q_mount` flip.)*
-2. **PD Charge-Through on Module B:** Should the inline USB-C splitter include a 3rd USB-C **PD Charge-In port** (45–65 W passthrough to phone, replacing the VITURE charging adapter), or stay a minimal 2-port inline dongle? *(Recommended: Include PD Charge-In since TPS65988 already handles dual-port PD natively.)*
+1. **Left vs. Right Eye Temple Mount:** Monocular sensing is confirmed as the baseline — should the Rev A mechanical clip target the **right temple** or **left temple** (avoiding VITURE Pro 2's magnetic cable side)? *(No IMU orientation math needed anymore — purely mechanical comfort!)*
+2. **PD Charge-Through on Module B:** Should the inline USB-C splitter include a 3rd USB-C **45–65 W PD Charge-In** port (replacing a separate VITURE charging adapter), or stay a minimal 2-port inline dongle? *(Recommended: Include PD Charge-In since TPS65988 already handles dual-port PD natively.)*
 3. **Glasses Attachment Mechanics:** Clip-on to VITURE Pro 2 temple/nose-bridge vs. magnetic mount near the inner lens shroud?

@@ -11,7 +11,7 @@
 ## 1. Functional Goals
 
 1. **Observe one eye continuously (monocular)** at ≥ 60 FPS (target **60–120 FPS**) using a miniature NIR camera ([ADR-001](../docs/decisions/ADR-001-eye-sensing-modality.md)) under IEC 62471 Exempt Group illumination ([ADR-005](../docs/decisions/ADR-005-nir-eye-safety.md)).
-2. **Detect singular blink occlusion as early as reliably possible** — emitting an immediate **`BLINK_OCCLUDED`** event (bundled with the synchronized 3DoF IMU quaternion snapshot) the moment the eyelid fully covers the pupil, rather than waiting for the blink to finish.
+2. **Detect singular blink occlusion as early as reliably possible** — emitting an immediate **`BLINK_OCCLUDED`** event (carrying its synchronized monotonic timestamp `t_event_us`) the moment the eyelid fully covers the pupil, rather than waiting for the blink to finish. Android correlates `t_event_us` with the VITURE Pro 2's built-in 3DoF IMU ring buffer ([`IMU_3DOF_SPEC.md`](IMU_3DOF_SPEC.md)).
 3. **Complete the screen reposition before the eyelid reopens:** A natural human blink lasts ~150–300 ms, with full visual occlusion lasting ~60–150 ms. On-device detection + transport + Android OpenGL ES redraw + VITURE Pro 2 120 Hz scanout must finish well within that closed window (`≤ 35 ms` USB, `≤ 50 ms` BLE).
 4. **Prevent false open-eye snaps:** Because moving the screen while the eye is *open* is immediately noticeable and jarring, the detector prioritizes **very high occlusion precision** (rejecting squints, downward gaze, and glasses slip) even if that costs 1 extra confirmation frame (~8–16 ms).
 5. **Preserve privacy:** Raw eye imagery stays strictly on the Sensor Pod MCU during normal operation; downsampled alignment thumbnails are sent only when explicitly enabled in **Alignment / Calibration Mode**.
@@ -56,7 +56,7 @@ stateDiagram-v2
 
     OPEN --> CLOSING : aperture < T_open
     CLOSING --> OPEN : aperture >= T_open (squint / gaze down — NO SNAP)
-    CLOSING --> OCCLUDED : aperture <= T_close for N_confirm frames\n[IMMEDIATE: snapshot IMU q + emit BLINK_OCCLUDED]
+    CLOSING --> OCCLUDED : aperture <= T_close for N_confirm frames\n[IMMEDIATE: emit BLINK_OCCLUDED (t_event_us)]
 
     OCCLUDED --> OPENING : aperture > T_close
     OCCLUDED --> RESTING : closed_dur >= D_closed_timeout_ms\n[emit EYE_CLOSED_TIMEOUT]
@@ -75,12 +75,12 @@ stateDiagram-v2
 
 ## 4. Event Taxonomy (Singular-Blink Baseline)
 
-Every `EVT_BLINK` packet ([`WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md#41-evt_blink-0x10)) embeds both the blink event metadata **and** the **3DoF IMU quaternion snapshot (`qw, qx, qy, qz`)** captured at `t_event_us`:
+Every `EVT_BLINK` packet ([`WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md#41-evt_blink-0x10)) carries the blink event metadata and synchronized pod timestamp `t_event_us` (16 B payload / 28 B wire frame):
 
 | Enum ID | Event Name | When Emitted | Action in `AndBlink` Android App |
 |---|---|---|---|
-| `0x01` | `BLINK_OCCLUDED` | **Immediately** upon `N_confirm` frames `≤ T_close` (with `confidence ≥ 160` and outside refractory window) | **PRIMARY TRIGGER:** Compute 3DoF target offset from embedded `q_snapshot`, round to **closest integer pixel** `(round(offsetX), round(offsetY))`, update `OffsetStore`, and redraw 1 frame while the eyelid is closed |
-| `0x02` | `BLINK_OPEN` | When eye reopens `≥ T_open` after `BLINK_OCCLUDED` (carries total `duration_ms` and `min_aperture`) | Telemetry & margin verification (`render_done_us < t_open_us`); confirms blink was a normal singular blink (e.g., `60–500 ms`) |
+| `0x01` | `BLINK_OCCLUDED` | **Immediately** upon `N_confirm` frames `≤ T_close` (with `confidence ≥ 160` and outside refractory window) | **PRIMARY TRIGGER:** Map `t_event_us → t_host`, look up VITURE Pro 2's onboard 3DoF pose `q_viture(t_host)`, round target offset to **closest integer pixel** `(round(offsetX), round(offsetY))`, update `OffsetStore`, and redraw 1 frame while the eyelid is closed |
+| `0x02` | `BLINK_OPEN` | When eye reopens `≥ T_open` after `BLINK_OCCLUDED` (carries total `duration_ms` and `min_aperture`) | Telemetry & margin verification (`render_done_us < t_open_host_us`); confirms blink was a normal singular blink (e.g., `60–500 ms`) |
 | `0x09` | `EYE_CLOSED_TIMEOUT` | Eye remains continuously occluded `≥ D_closed_timeout_ms` (default `1500 ms`) | Wearer is resting eyes or glasses are off; pause updates until `BLINK_OPEN` |
 | `0x0A` | `TRACKING_LOST` | Estimator confidence `< 100` for `> 250 ms` | Show subtle warning on phone dashboard; keep display locked at current integer offset |
 | `0x0B` | `TRACKING_RECOVERED` | Estimator confidence `≥ 160` for `> 150 ms` | Resume normal blink-synchronous 3DoF updates |
@@ -91,7 +91,7 @@ Every `EVT_BLINK` packet ([`WIRE_PROTOCOL_SPEC.md`](WIRE_PROTOCOL_SPEC.md#41-evt
 Because snapping the screen while the eye is open is far worse than missing one occasional blink (the next natural blink arrives ~3–5 seconds later anyway!):
 1. **Precision > Recall bias:** Tune `T_close` conservatively (`~200–250` permille) so downward gaze or squinting never crosses `T_close`.
 2. **Closing-Velocity Gate (Optional):** Reject slow eyelid drift (`|vel| < V_min_close`) unless aperture reaches near-zero (`≤ 100`), preventing drowsy drooping lids from firing prematurely.
-3. **IMU Shock Gate:** If `|accel| > 2.5 g` (user physically bumping or adjusting the glasses), set `IMU_SHOCK_DURING_BLINK` in `blink_flags` and suppress the snap on Android so bumping the glasses never shifts the screen erratically.
+3. **Android-Side IMU Shock Gate:** Because `AndBlink` already buffers VITURE Pro 2's built-in 3DoF IMU, Android checks angular velocity/jerk in `VitureImuRingBuffer` around `t_occluded_host_us` — if the wearer just bumped or physically adjusted the glasses (`|ω| > ω_shock`), Android suppresses that snap cleanly without needing an IMU on Module A.
 4. **Minimum Pixel Delta Deadband (on Android):** Even when `BLINK_OCCLUDED` fires, Android only triggers a GL redraw if the rounded integer offset actually changed (`|newX - curX| ≥ 1 px` or `|newY - curY| ≥ 1 px`, or user-configured deadband e.g. `≥ 2 px`).
 
 ---
