@@ -49,3 +49,8 @@ We want the AndBlink Sensor Pod to share this single phone USB-C connection ("th
 - **Negative / Mitigations:**
   - High-speed 4/6-layer controlled-impedance PCB (85 Ω DP / 90 Ω USB 2.0) + TPS65988 configuration increases Phase 2 engineering effort.
   - *Mitigation:* Decoupling Module A and Module B means all blink-detection, IMU, and Android work progresses immediately in Phase 1 via BLE / bench USB without being blocked on Module B bring-up.
+
+## Field Observations & Watch Items
+
+- **2026-12-26 (Bench Test — Iteration 0):** Verified with a real VITURE Pro 2 that direct phone-to-glasses USB-C enumerates `VID 0x35CA` (`PID 0x1301`) for 3DoF IMU data, whereas a third-party USB-C dongle passed DP Alt Mode display output cleanly while dropping USB 2.0 (`D+/D-`) / IMU enumeration to the glasses.
+- **Module B Acceptance Gate (Mandatory):** Any Module B prototype or COTS splitter candidate MUST be verified to simultaneously pass (1) DP Alt Mode video, (2) USB 2.0 `D+/D-` enumeration of `VID 0x35CA` on Hub Port 1 (both with and without a PD charger attached, preserving phone **USB Data Host / DFP** role during PD Power Role Swap), and (3) Module A Blink Pod enumeration on Hub Port 2.

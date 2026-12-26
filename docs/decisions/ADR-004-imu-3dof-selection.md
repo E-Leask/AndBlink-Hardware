@@ -43,3 +43,8 @@ Earlier drafts (commits `813f60d` and `ffcad27`) proposed integrating a separate
 - **Negative / Mitigations:**
   - **Two separate clock domains** (VITURE USB IMU vs. Module A blink clock). *Mitigation:* Periodic lightweight `CMD_TIME_SYNC` aligns Module A's `timestamp_us` to Android monotonic time within `< 1 ms` (USB) / `< 5 ms` (BLE), allowing exact timestamp lookup in `VitureImuRingBuffer`.
   - **Tied to glasses with an accessible onboard IMU** (e.g., VITURE Pro 2). *Mitigation:* Matches the stated primary use case; onboard IMU specs (`LSM6DSV16X`/`ICM-45686`) remain preserved in commit `ffcad27` if ever needed later.
+
+## Field Observations & Watch Items
+
+- **2026-12-26 (Third-Party Dongle USB 2.0 Drop):** Bench testing confirmed that third-party USB-C video dongles can deliver working DP Alt Mode display output to VITURE Pro 2 while failing to pass USB 2.0 (`D+/D-`), silently blocking access to VITURE's onboard IMU (`VID 0x35CA`).
+  - **Tracking Decision:** Leave the software-only Iteration 0 driver unchanged and keep watching this constraint. As long as users connect directly (BLE Blink Pod mode) or via a verified USB-2.0-preserving splitter (Module B, [ADR-003](ADR-003-usbc-dp-alt-mode-splitter.md)), VITURE's onboard IMU remains ideal. If compatibility with generic video-only third-party dongles becomes a hard requirement later, revisit adding `LSM6DSV16X` back onto Module A (see commit `ffcad27`).
