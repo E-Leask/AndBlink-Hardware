@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "andblink")(type "KiCad")(uri "${KIPRJMOD}/../lib/andblink.kicad_sym")(options "")(descr "AndBlink-Hardware shared symbols"))
+)

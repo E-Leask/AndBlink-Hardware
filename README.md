@@ -55,6 +55,7 @@ flowchart LR
 | [`specs/BLINK_DETECTION_SPEC.md`](specs/BLINK_DETECTION_SPEC.md) | Monocular singular-blink occlusion detector (`BLINK_OCCLUDED` / `BLINK_OPEN`), timing budget to beat eyelid reopening, false-snap guardrails, and calibration |
 | [`specs/IMU_3DOF_SPEC.md`](specs/IMU_3DOF_SPEC.md) | 3DoF head-tracking specification using **VITURE Pro 2's built-in IMU (`0x35CA`)** on Android, timestamp ring-buffer lookup via `CMD_TIME_SYNC`, and closest-integer-pixel mapping (`round(ΔoffsetX, ΔoffsetY)`) |
 | [`specs/WIRE_PROTOCOL_SPEC.md`](specs/WIRE_PROTOCOL_SPEC.md) | Unified binary wire protocol shared across USB (Vendor Bulk) and BLE GATT for the Blink Pod (`EVT_BLINK` = 16 B payload / 28 B frame, `CMD_TIME_SYNC`, calibration & health) |
+| [`hardware/README.md`](hardware/README.md) | Interactive KiCad 8/9 schematics, PCBs, and shared symbol/footprint libraries for all 4 hardware options (`Stack 1 Rev A`, `Stack 2 Rev B`, `Stack 3 Rev C`, and `Module B USB-C Splitter`) |
 
 ---
 
