@@ -18,29 +18,29 @@ While the Android app shifts and masks the virtual desktop over `#000000` black 
 
 ```mermaid
 flowchart LR
-    PHONE["Android Phone (AndBlink App)\nCorrelates BLINK_OCCLUDED + VITURE 3DoF IMU\n-> Snaps OffsetStore to Closest Integer Pixel"]
+    PHONE["Android Phone (AndBlink App)<br/>Correlates BLINK_OCCLUDED + VITURE 3DoF IMU<br/>→ Snaps OffsetStore to Closest Integer Pixel"]
 
     subgraph SPLITTER["Module B: Inline USB-C Splitter Puck (Wired Mode)"]
-        PD["USB-C PD & DP Alt-Mode\nController + HS Mux/Redriver\n(TPS65988 + TUSB1046A / VL105)"]
-        HUB["USB 2.0 HS Hub\n(USB2512B / FE1.1s)"]
-        CHG["Optional USB-C PD\nCharge-In (45-65W)"]
+        PD["USB-C PD & DP Alt-Mode<br/>Controller + HS Mux/Redriver<br/>(TPS65988 + TUSB1046A / VL105)"]
+        HUB["USB 2.0 HS Hub<br/>(USB2512B / FE1.1s)"]
+        CHG["Optional USB-C PD<br/>Charge-In (45-65W)"]
         CHG --> PD
     end
 
-    GLASSES["VITURE Pro 2 Glasses\nDP Video (1080p@120Hz)\n+ Built-In 3DoF IMU & Audio (USB 2.0 VID 0x35CA)"]
+    GLASSES["VITURE Pro 2 Glasses<br/>DP Video (1080p@120Hz)<br/>+ Built-In 3DoF IMU & Audio (USB 2.0 VID 0x35CA)"]
 
     subgraph POD["Module A: Monocular Blink Pod (~3-6 g, No Custom IMU)"]
-        CAM["Monocular NIR Eye Camera\nHM0360 / OV7251\n+ 940 nm Eye-Safe LED"]
-        MCU["Compute & Radio MCU\nESP32-S3 (Rev A Proto)\nor HX6538 + nRF52840 (Rev C)"]
+        CAM["Monocular NIR Eye Camera<br/>HM0360 / OV7251<br/>+ 940 nm Eye-Safe LED"]
+        MCU["Compute & Radio MCU<br/>ESP32-S3 (Rev A Proto)<br/>or HX6538 + nRF52840 (Rev C)"]
         CAM --> MCU
     end
 
-    PHONE <==>|"Single USB-C Cable\n(DP Alt Mode + USB 2.0 + PD)"| PD
+    PHONE <-->|"Single USB-C Cable<br/>(DP Alt Mode + USB 2.0 + PD)"| PD
     PD ==>|"DP Alt Mode Lanes + SBU + 5V"| GLASSES
     PD <-->|"USB 2.0 D+/D-"| HUB
-    HUB <-->|"Port 1: USB 2.0\n(VITURE Onboard IMU 0x35CA)"| GLASSES
-    HUB <-->|"Port 2: USB 2.0 + 5V\n(Blink Triggers)"| MCU
-    MCU -.->|"BLE 5.x GATT\n(Tiny 28 B Blink Triggers)"| PHONE
+    HUB <-->|"Port 1: USB 2.0<br/>(VITURE Onboard IMU 0x35CA)"| GLASSES
+    HUB <-->|"Port 2: USB 2.0 + 5V<br/>(Blink Triggers)"| MCU
+    MCU -.->|"BLE 5.x GATT<br/>(Tiny 28 B Blink Triggers)"| PHONE
 ```
 
 ---

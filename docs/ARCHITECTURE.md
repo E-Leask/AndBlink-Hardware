@@ -37,12 +37,12 @@ Continuous 3DoF head-tracking on micro-OLED display glasses suffers from sub-pix
 flowchart TB
     subgraph POD["Module A: Monocular Blink Pod (~3-6 g, No Custom IMU)"]
         direction TB
-        LED["940 nm NIR LED\n+ HW Current Limit & Watchdog\n(IEC 62471 Exempt)"]
-        CAM["Monocular Eye Camera\n(HM0360 / OV7251 / GC0308)\n60-120 FPS ROI"]
-        FW_BLINK["Singular Blink Occlusion Detector\n(ROI -> Aperture -> Hysteresis\nImmediate BLINK_OCCLUDED + BLINK_OPEN)"]
-        FRAMER["Unified Binary Framer\n(28 B EVT_BLINK + CMD_TIME_SYNC, CRC-16)"]
-        USB_DEV["USB 2.0 FS Device\n(Vendor Bulk)"]
-        BLE_DEV["BLE 5.x GATT Server\n(2M PHY, 7.5 ms CI)"]
+        LED["940 nm NIR LED<br/>+ HW Current Limit & Watchdog<br/>(IEC 62471 Exempt)"]
+        CAM["Monocular Eye Camera<br/>(HM0360 / OV7251 / GC0308)<br/>60-120 FPS ROI"]
+        FW_BLINK["Singular Blink Occlusion Detector<br/>(ROI → Aperture → Hysteresis<br/>Immediate BLINK_OCCLUDED + BLINK_OPEN)"]
+        FRAMER["Unified Binary Framer<br/>(28 B EVT_BLINK + CMD_TIME_SYNC, CRC-16)"]
+        USB_DEV["USB 2.0 FS Device<br/>(Vendor Bulk)"]
+        BLE_DEV["BLE 5.x GATT Server<br/>(2M PHY, 7.5 ms CI)"]
 
         LED -.->|"Exposure-Synced Strobe"| CAM
         CAM --> FW_BLINK --> FRAMER
@@ -53,36 +53,36 @@ flowchart TB
     subgraph SPLITTER["Module B: Inline USB-C Splitter Puck (Wired Mode)"]
         direction TB
         UFP["USB-C UFP (To Phone)"]
-        CHG_IN["USB-C PD Charge-In\n(Optional 45-65W)"]
-        PD_CTRL["PD & DP Alt Mode Controller\n(TI TPS65988)"]
-        MUX["DP 1.4 Crossbar Redriver\n(TI TUSB1046A-DCI)"]
-        USB_HUB["2-Port USB 2.0 HS Hub\n(Microchip USB2512B)"]
+        CHG_IN["USB-C PD Charge-In<br/>(Optional 45-65W)"]
+        PD_CTRL["PD & DP Alt Mode Controller<br/>(TI TPS65988)"]
+        MUX["DP 1.4 Crossbar Redriver<br/>(TI TUSB1046A-DCI)"]
+        USB_HUB["2-Port USB 2.0 HS Hub<br/>(Microchip USB2512B)"]
         DFP_GLASS["USB-C DFP (To VITURE Pro 2)"]
-        DFP_POD["Micro-USB-C / JST Port\n(To Module A Pod)"]
+        DFP_POD["Micro-USB-C / JST Port<br/>(To Module A Pod)"]
 
         UFP <-->|"CC1/CC2 + VBUS"| PD_CTRL
         CHG_IN -->|"5-20V PD Sink"| PD_CTRL
-        UFP <==>|"TX1/RX1/TX2/RX2 + SBU"| MUX
-        PD_CTRL -->|"I2C Mux Control\n+ Orientation"| MUX
+        UFP <-->|"TX1/RX1/TX2/RX2 + SBU"| MUX
+        PD_CTRL -->|"I2C Mux Control<br/>+ Orientation"| MUX
         MUX ==>|"DP Alt Mode Video"| DFP_GLASS
         PD_CTRL -->|"5V VBUS (Protected)"| DFP_GLASS
         PD_CTRL -->|"5V VBUS (500 mA Limit)"| DFP_POD
         UFP <-->|"USB 2.0 D+/D-"| USB_HUB
-        USB_HUB <-->|"Port 1 D+/D-\n(Preserves VITURE IMU!)"| DFP_GLASS
+        USB_HUB <-->|"Port 1 D+/D-<br/>(Preserves VITURE IMU)"| DFP_GLASS
         USB_HUB <-->|"Port 2 D+/D-"| DFP_POD
     end
 
     subgraph VITURE["VITURE Pro 2 Display Glasses"]
-        OLED["Dual Sony Micro-OLED\n1920x1080 @ 120Hz (8.3 ms/frame)\n(#000000 = Transparent)"]
-        V_IMU["Built-In Factory-Calibrated 3DoF IMU\n+ Audio & Tint (USB 2.0 VID 0x35CA)"]
+        OLED["Dual Sony Micro-OLED<br/>1920x1080 @ 120Hz (8.3 ms/frame)<br/>(Pure Black = Transparent)"]
+        V_IMU["Built-In Factory-Calibrated 3DoF IMU<br/>+ Audio & Tint (USB 2.0 VID 0x35CA)"]
     end
 
     subgraph ANDROID["Android Phone — AndBlink App"]
-        VIT_SRC["VitureImuPoseSource (VID 0x35CA)\nTimestamped Ring Buffer (~500 ms)"]
-        TRANSPORT["BlinkHardwareTransport\n(USB Bulk or BLE 5.x GATT)"]
-        SYNC["Clock Sync & Parser\n(t_host = t_event_us + offset)"]
-        SNAP["Blink-Sync 3DoF Snap Controller\nLookup q_viture(t_host) -> Shock Check\n-> round(offsetX, offsetY) to Closest Int Px"]
-        STORE["OffsetStore -> OffsetGLRenderer\n(Single-Frame Integer-Pixel Redraw)"]
+        VIT_SRC["VitureImuPoseSource (VID 0x35CA)<br/>Timestamped Ring Buffer (~500 ms)"]
+        TRANSPORT["BlinkHardwareTransport<br/>(USB Bulk or BLE 5.x GATT)"]
+        SYNC["Clock Sync & Parser<br/>(t_host = t_event_us + offset)"]
+        SNAP["Blink-Sync 3DoF Snap Controller<br/>Lookup q_viture(t_host) → Shock Check<br/>→ round(offsetX, offsetY) to Closest Int Px"]
+        STORE["OffsetStore → OffsetGLRenderer<br/>(Single-Frame Integer-Pixel Redraw)"]
 
         V_IMU -->|"USB 2.0 HID (Direct or Hub Port 1)"| VIT_SRC
         TRANSPORT --> SYNC
@@ -94,9 +94,9 @@ flowchart TB
     USB_DEV <-->|"4-Wire Flexible Cable"| DFP_POD
     DFP_GLASS ==>|"DP Video"| OLED
     DFP_GLASS <-->|"USB 2.0"| V_IMU
-    UFP <==>|"Phone USB-C Port"| ANDROID
-    BLE_DEV -.->|"Wireless Mode\n(Day-1 Rev A)"| TRANSPORT
-    STORE ==>|"Android Display G\n(DP Alt Mode)"| UFP
+    UFP <-->|"Phone USB-C Port"| TRANSPORT
+    BLE_DEV -.->|"Wireless Mode<br/>(Day-1 Rev A)"| TRANSPORT
+    STORE ==>|"Android Display G<br/>(DP Alt Mode)"| UFP
 ```
 
 ---
@@ -114,17 +114,17 @@ sequenceDiagram
     participant OLED as VITURE Pro 2 (120 Hz)
 
     loop Continuous Background Buffering (No Screen Redraw)
-        Viture-->>App: USB HID 3DoF Pose q_viture(t_host) -> RingBuffer
+        Viture-->>App: USB HID 3DoF Pose q_viture(t_host) → RingBuffer
     end
 
-    Note over Eye,OLED: Head turns +2.4 deg left while eye is open.<br/>RingBuffer records pose; glasses display stays 100% locked.
+    Note over Eye,OLED: Head turns +2.4 deg left while eye is open.<br/>RingBuffer records pose while glasses display stays 100% locked.
 
     Eye->>Pod: Eyelid crosses T_close (t = 0 ms, pupil occluded)
     Note over Pod: Capture + debounce + aperture (~8-16 ms)
     Pod->>App: EVT_BLINK (BLINK_OCCLUDED, t_event_us) [28 B]
-    Note over App: Map t_host = t_event_us + clock_offset_us<br/>SLERP q_viture(t_host) from RingBuffer<br/>Check angular-shock gate -> round(+114.9 px) = +115 px<br/>Commit integer (offsetX, offsetY) -> requestRender()
+    Note over App: Map t_host = t_event_us + clock_offset_us<br/>SLERP q_viture(t_host) from RingBuffer<br/>Check angular-shock gate → round(+114.9 px) = +115 px<br/>Commit integer (offsetX, offsetY) → requestRender()
     App->>OLED: GL swap + SurfaceFlinger + DP scanout (~8-16 ms @ 120Hz)
-    Note over OLED: Screen updated at t = 18-34 ms (USB) / 26-48 ms (BLE)<br/>WELL BEFORE eyelid begins reopening (~60-150 ms)!
+    Note over OLED: Screen updated at t = 18-34 ms (USB) / 26-48 ms (BLE)<br/>WELL BEFORE eyelid begins reopening (~60-150 ms)
     Eye->>Pod: Eyelid reopens past T_open (t = ~110 ms)
     Pod->>App: EVT_BLINK (BLINK_OPEN, dur_ms=110)
     Note over App: Log closed-eye margin (t_open - t_swap)

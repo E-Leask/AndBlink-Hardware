@@ -52,24 +52,24 @@ Uses a **Schmitt-trigger hysteresis state machine** with fast occlusion confirma
 ```mermaid
 stateDiagram-v2
     [*] --> TRACKING_LOST
-    TRACKING_LOST --> OPEN : confidence >= 160 & aperture >= T_open
-    TRACKING_LOST --> RESTING : confidence >= 160 & aperture <= T_close
+    TRACKING_LOST --> OPEN : confidence ≥ 160 and aperture ≥ T_open
+    TRACKING_LOST --> RESTING : confidence ≥ 160 and aperture ≤ T_close
 
-    OPEN --> CLOSING : aperture < T_open
-    CLOSING --> OPEN : aperture >= T_open (squint / gaze down — NO SNAP)
-    CLOSING --> OCCLUDED : aperture <= T_close for N_confirm frames\n[IMMEDIATE: emit BLINK_OCCLUDED (t_event_us)]
+    OPEN --> CLOSING : aperture below T_open
+    CLOSING --> OPEN : aperture ≥ T_open (squint / gaze down — no snap)
+    CLOSING --> OCCLUDED : aperture ≤ T_close for N_confirm frames — emit BLINK_OCCLUDED
 
-    OCCLUDED --> OPENING : aperture > T_close
-    OCCLUDED --> RESTING : closed_dur >= D_closed_timeout_ms\n[emit EYE_CLOSED_TIMEOUT]
+    OCCLUDED --> OPENING : aperture above T_close
+    OCCLUDED --> RESTING : closed_dur ≥ D_closed_timeout_ms — emit EYE_CLOSED_TIMEOUT
 
-    OPENING --> OCCLUDED : aperture <= T_close
-    OPENING --> OPEN : aperture >= T_open\n[emit BLINK_OPEN + dur_ms, start refractory timer]
+    OPENING --> OCCLUDED : aperture ≤ T_close
+    OPENING --> OPEN : aperture ≥ T_open — emit BLINK_OPEN + start refractory
 
-    RESTING --> OPEN : aperture >= T_open\n[emit BLINK_OPEN, resume tracking]
+    RESTING --> OPEN : aperture ≥ T_open — emit BLINK_OPEN + resume
 
-    OPEN --> TRACKING_LOST : confidence < 100 for > 250 ms
-    OCCLUDED --> TRACKING_LOST : confidence < 100 for > 250 ms
-    RESTING --> TRACKING_LOST : confidence < 100 for > 250 ms
+    OPEN --> TRACKING_LOST : confidence below 100 for over 250 ms
+    OCCLUDED --> TRACKING_LOST : confidence below 100 for over 250 ms
+    RESTING --> TRACKING_LOST : confidence below 100 for over 250 ms
 ```
 
 ---
